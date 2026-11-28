@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootWelcome"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Fullscreen HD Interior Background Image -->
+    <ImageView
+        android:id="@+id/ivBackground"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Interior Background"
+        android:scaleType="centerCrop"
+        android:src="@drawable/bg_interior" />
+
+    <!-- Dark Overlay across full screen -->
+    <View
+        android:id="@+id/vOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/navy_overlay" />
+
+    <!-- Centered Brand Block: Steering Wheel Icon + VERTUE CONCEPT + Tagline -->
+    <LinearLayout
+        android:id="@+id/layoutCenterBrand"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        app:layout_constraintBottom_toTopOf="@id/layoutButtons"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- Centered Luxury Steering Wheel Icon -->
+        <ImageView
+            android:id="@+id/ivCenterSteeringWheel"
+            android:layout_width="120dp"
+            android:layout_height="120dp"
+            android:contentDescription="Steering Wheel Emblem"
+            android:src="@drawable/virtue_arch_accent" />
+
+        <!-- Brand Title: VERTUE -->
+        <TextView
+            android:id="@+id/tvBrandTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.22"
+            android:text="VERTUE"
+            android:textColor="@color/white"
+            android:textSize="30sp"
+            android:textStyle="bold" />
+
+        <!-- Concept Subtitle -->
+        <TextView
+            android:id="@+id/tvBrandConcept"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.25"
+            android:text="CONCEPT"
+            android:textColor="@color/soft_gold"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <!-- Italic Tagline in Indonesian -->
+        <TextView
+            android:id="@+id/tvTagline"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:letterSpacing="0.03"
+            android:text="Rawat dan tingkatkan kualitas interior kendaraan Anda."
+            android:textColor="#E0E6F0"
+            android:textSize="14sp"
+            android:textStyle="italic" />
+
+    </LinearLayout>
+
+    <!-- Bottom Buttons Layout: 2 Capsule Buttons -->
+    <LinearLayout
+        android:id="@+id/layoutButtons"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="48dp"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="36dp"
+        android:paddingEnd="36dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <!-- Button 1: Masuk sebagai Pelanggan (Translucent Glass Navy Capsule) -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCustomer"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:backgroundTint="#401F2A44"
+            android:fontFamily="sans-serif-medium"
+            android:text="Masuk sebagai Pelanggan"
+            android:textAllCaps="false"
+            android:textColor="@color/white"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="28dp"
+            app:elevation="0dp"
+            app:strokeColor="#80FFFFFF"
+            app:strokeWidth="1.5dp" />
+
+        <!-- Button 2: Masuk sebagai Driver (Gold Outlined Capsule) -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDriver"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/transparent"
+            android:fontFamily="sans-serif-medium"
+            android:text="Masuk sebagai Driver"
+            android:textAllCaps="false"
+            android:textColor="@color/soft_gold"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="28dp"
+            app:strokeColor="@color/soft_gold"
+            app:strokeWidth="1.5dp" />
+
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

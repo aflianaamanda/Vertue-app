@@ -8,13 +8,14 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -35,61 +36,118 @@ class ProfileActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_profile)
 
-        // Wajib dipanggil supaya tab bawah muncul dan aktif
+        // Menu bawah melayang, sama seperti halaman lain
         setupBottomNav(R.id.nav_profile)
 
-        applyStatusBarPadding()
+        val header = findViewById<View>(R.id.headerProfile)
+        applyTopInset(header)
+        // Header terang -> ikon status bar gelap
+        WindowCompat.getInsetsController(window, header).isAppearanceLightStatusBars = true
 
         ivAvatar = findViewById(R.id.ivAvatar)
         tvAvatar = findViewById(R.id.tvAvatar)
 
-        loadPhoto()
-
-        // --- FOTO PROFIL ---
         val openPhotoMenu = View.OnClickListener { showPhotoMenu(it) }
         findViewById<View>(R.id.btnAvatar).setOnClickListener(openPhotoMenu)
         findViewById<View>(R.id.btnEditPhoto).setOnClickListener(openPhotoMenu)
-        findViewById<View>(R.id.tvChangePhoto).setOnClickListener(openPhotoMenu)
+        findViewById<View>(R.id.btnEditProfile).setOnClickListener { go(ActivitySetting::class.java) }
 
-        // --- TOMBOL ---
         // Tombol back pindah ke Beranda, bukan finish()
         findViewById<View>(R.id.btnBack).setOnClickListener {
-            val intent = Intent(this, MainActivity::class.java)
-            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            startActivity(intent)
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
         }
-
-        findViewById<View>(R.id.btnSetting).setOnClickListener { go(ActivitySetting::class.java) }
-        findViewById<View>(R.id.btnHelp).setOnClickListener { showHelp() }
-        findViewById<View>(R.id.btnDemo).setOnClickListener { go(AdminActivity::class.java) }
-        findViewById<View>(R.id.btnLogout).setOnClickListener { confirmLogout() }
     }
 
-    // Dipanggil tiap kali layar tampil lagi, jadi perubahan dari Pengaturan langsung terlihat.
+    // Dipanggil tiap kali layar tampil lagi, jadi perubahan dari Pengaturan / Notifikasi langsung terlihat.
     override fun onResume() {
         super.onResume()
         bindUser()
+        buildMenu()
     }
 
     private fun bindUser() {
         val name = Session.name(this).ifBlank { "Pengguna" }
         tvAvatar.text = name.take(1).uppercase()
         findViewById<TextView>(R.id.tvName).text = name
-        findViewById<TextView>(R.id.tvEmail).text = Session.email(this).ifBlank { "-" }
-        findViewById<TextView>(R.id.tvPhone).text = Session.phone(this).ifBlank { "-" }
-        findViewById<TextView>(R.id.tvLocation).text = Session.address(this).ifBlank { "-" }
+        // Di bawah nama: email, kalau kosong pakai nomor HP, kalau kosong juga pakai "Member Vertue"
+        findViewById<TextView>(R.id.tvEmail).text =
+            Session.email(this).ifBlank { Session.phone(this).ifBlank { "Member Vertue" } }
         loadPhoto()
     }
 
-    /** Beri jarak atas seukuran status bar supaya toolbar tidak tertimpa. */
-    private fun applyStatusBarPadding() {
-        val header = findViewById<View>(R.id.headerProfile)
-        val basePadTop = header.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(header) { v, insets ->
-            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            v.setPadding(v.paddingLeft, basePadTop + top, v.paddingRight, v.paddingBottom)
-            insets
+    // ---------------------------------------------------------------
+    // MENU (baris-baris pengaturan)
+    // ---------------------------------------------------------------
+
+    private fun buildMenu() {
+        val account = findViewById<LinearLayout>(R.id.cardAccount).also { it.removeAllViews() }
+        val orders = findViewById<LinearLayout>(R.id.cardOrders).also { it.removeAllViews() }
+        val general = findViewById<LinearLayout>(R.id.cardGeneral).also { it.removeAllViews() }
+        val more = findViewById<LinearLayout>(R.id.cardMore).also { it.removeAllViews() }
+
+        addRow(account, R.drawable.ic_person, "Akun") { go(ActivitySetting::class.java) }
+        addRow(account, R.drawable.ic_receipt, "Tagihan") { openBilling() }
+
+        addRow(orders, R.drawable.ic_receipt, "Pesanan Saya") { go(OrdersActivity::class.java) }
+        addRow(orders, R.drawable.ic_location, "Lacak Pesanan") { go(TrackingActivity::class.java) }
+
+        val unread = NotifStore.unreadCount(this)
+        addRow(general, R.drawable.ic_bell, "Notifikasi", value = if (unread > 0) "$unread baru" else null) {
+            go(NotificationsActivity::class.java)
         }
+
+        addRow(more, R.drawable.ic_help, "Bantuan") { showHelp() }
+        addRow(more, R.drawable.ic_notif_build, "Panel Workshop (Demo)") { go(AdminActivity::class.java) }
+        addRow(more, R.drawable.ic_logout, "Keluar Akun", chevron = false, danger = true) { confirmLogout() }
+    }
+
+    private fun addRow(
+        card: LinearLayout,
+        icon: Int,
+        label: String,
+        value: String? = null,
+        chevron: Boolean = true,
+        danger: Boolean = false,
+        onClick: () -> Unit
+    ) {
+        if (card.childCount > 0) {
+            val divider = View(this).apply { setBackgroundColor(getColor(R.color.card_line)) }
+            card.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(52)
+            })
+        }
+        val row = LayoutInflater.from(this).inflate(R.layout.item_setting_row, card, false)
+        val tint = getColor(if (danger) R.color.red else R.color.navy)
+        row.findViewById<ImageView>(R.id.ivRowIcon).apply {
+            setImageResource(icon)
+            setColorFilter(tint)
+        }
+        row.findViewById<TextView>(R.id.tvRowLabel).apply {
+            text = label
+            setTextColor(tint)
+        }
+        row.findViewById<TextView>(R.id.tvRowValue).apply {
+            if (value != null) { text = value; visibility = View.VISIBLE }
+        }
+        row.findViewById<View>(R.id.ivRowChevron).visibility = if (chevron) View.VISIBLE else View.GONE
+        row.setOnClickListener { onClick() }
+        card.addView(row)
+    }
+
+    /** Tagihan: buka pembayaran bila ada yang harus dibayar, jika tidak buka tagihan pesanan aktif. */
+    private fun openBilling() {
+        val o = Repo.orders.firstOrNull { it.canPay }
+            ?: Repo.active()
+            ?: Repo.orders.firstOrNull { !it.cancelled }
+        if (o == null) {
+            toast("Belum ada tagihan")
+            return
+        }
+        val toPay = o.status == OrderStatus.WAITING_DP || o.status == OrderStatus.DP_REJECTED
+        go(if (toPay) PaymentActivity::class.java else InvoiceActivity::class.java, o.id)
     }
 
     // ---------------------------------------------------------------
@@ -97,9 +155,7 @@ class ProfileActivity : BaseActivity() {
     // ---------------------------------------------------------------
 
     /** Satu file foto per pengguna, disimpan di penyimpanan internal aplikasi. */
-    private fun photoFile(): File {
-        return File(filesDir, "profile_${Session.uid(this)}.jpg")
-    }
+    private fun photoFile(): File = File(filesDir, "profile_${Session.uid(this)}.jpg")
 
     private fun showPhotoMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
@@ -127,7 +183,7 @@ class ProfileActivity : BaseActivity() {
                 return
             }
 
-            // Perkecil dulu agar hemat memori (maks sekitar 800 px)
+            // Perkecil dulu agar hemat memori
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
@@ -150,14 +206,10 @@ class ProfileActivity : BaseActivity() {
             val longest = maxOf(bmp.width, bmp.height)
             if (longest > 800) {
                 val ratio = 800f / longest
-                bmp = Bitmap.createScaledBitmap(
-                    bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true
-                )
+                bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true)
             }
 
-            FileOutputStream(photoFile()).use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
-            }
+            FileOutputStream(photoFile()).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
             loadPhoto()
             toast("Foto profil diperbarui")
         } catch (e: Exception) {

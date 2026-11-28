@@ -4,7 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.ContextMenu
 import android.view.LayoutInflater
 import android.view.MenuItem
@@ -12,25 +17,26 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.PopupMenu
-import android.widget.ProgressBar
 import android.widget.RadioGroup
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.button.MaterialButton
 
 class OrdersActivity : BaseActivity() {
     private lateinit var listView: ListView
     private val adapter = OrderAdapter()
-    private var filter = 0
+
+    /** 0 = Baru, 1 = Diproses, 2 = Selesai */
+    private var tab = 0
+    private var autoPicked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_orders)
-        setupHeader("Pesanan Saya")
         setupBottomNav(R.id.nav_orders)
+        applyTopInset(findViewById(R.id.layoutOrdersHeader))
+
         listView = findViewById(R.id.listOrders)
         listView.adapter = adapter
         listView.emptyView = findViewById(R.id.tvEmpty)
@@ -39,23 +45,36 @@ class OrdersActivity : BaseActivity() {
             val o = adapter.getItem(pos)
             if (o.canPay) go(PaymentActivity::class.java, o.id) else go(TrackingActivity::class.java, o.id)
         }
+
         findViewById<RadioGroup>(R.id.filterGroup).setOnCheckedChangeListener { _, id ->
-            filter = when (id) { R.id.chipRun -> 1; R.id.chipDone -> 2; else -> 0 }
+            tab = when (id) { R.id.chipProcessing -> 1; R.id.chipDone -> 2; else -> 0 }
             refresh()
         }
     }
 
     override fun onResume() {
-        super.onResume();
+        super.onResume()
+        // Pertama kali dibuka: kalau tab "Baru" kosong, loncat ke tab yang ada isinya.
+        if (!autoPicked) {
+            autoPicked = true
+            val first = (0..2).firstOrNull { t -> Repo.orders.any { categoryOf(it) == t } }
+            if (first != null && first != tab) {
+                findViewById<RadioGroup>(R.id.filterGroup)
+                    .check(when (first) { 1 -> R.id.chipProcessing; 2 -> R.id.chipDone; else -> R.id.chipNew })
+                return
+            }
+        }
         refresh()
     }
 
+    private fun categoryOf(o: Order): Int = when (o.status) {
+        OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP, OrderStatus.DP_REJECTED -> 0
+        OrderStatus.COMPLETED, OrderStatus.CANCELLED -> 2
+        else -> 1
+    }
+
     private fun refresh() {
-        adapter.items = when (filter) {
-            1 -> Repo.orders.filter { it.status != OrderStatus.COMPLETED && it.status != OrderStatus.CANCELLED }
-            2 -> Repo.orders.filter { it.status == OrderStatus.COMPLETED || it.status == OrderStatus.CANCELLED }
-            else -> Repo.orders.toList()
-        }
+        adapter.items = Repo.orders.filter { categoryOf(it) == tab }
         adapter.notifyDataSetChanged()
     }
 
@@ -86,6 +105,18 @@ class OrdersActivity : BaseActivity() {
         return true
     }
 
+    /** "Label: " abu-abu biasa, lalu nilai tebal (warna bisa diatur). */
+    private fun kv(label: String, value: String, valueColor: Int = getColor(R.color.navy)): CharSequence {
+        val sb = SpannableStringBuilder()
+        sb.append("$label ")
+        sb.setSpan(ForegroundColorSpan(getColor(R.color.label_gray)), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val start = sb.length
+        sb.append(value)
+        sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(ForegroundColorSpan(valueColor), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sb
+    }
+
     inner class OrderAdapter : BaseAdapter() {
         var items: List<Order> = emptyList()
         override fun getCount() = items.size
@@ -95,52 +126,38 @@ class OrdersActivity : BaseActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val v = convertView ?: LayoutInflater.from(this@OrdersActivity).inflate(R.layout.item_order, parent, false)
             val o = getItem(position)
-            v.findViewById<TextView>(R.id.tvId).text = "#${o.id}"
-            val chip = v.findViewById<TextView>(R.id.tvStatus)
-            chip.text = o.statusLabel
-            when (o.status) {
-                OrderStatus.CANCELLED, OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED -> { chip.setBackgroundResource(R.drawable.bg_pill_red); chip.setTextColor(getColor(R.color.red)) }
-                OrderStatus.COMPLETED -> { chip.setBackgroundResource(R.drawable.bg_pill_green); chip.setTextColor(getColor(R.color.green)) }
-                OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP -> { chip.setBackgroundResource(R.drawable.bg_pill_red); chip.setTextColor(getColor(R.color.red)) }
-                else -> { chip.setBackgroundResource(R.drawable.bg_pill_gold); chip.setTextColor(getColor(R.color.gold)) }
-            }
-            v.findViewById<TextView>(R.id.tvTitle).text = o.title
-            v.findViewById<TextView>(R.id.tvSub).text = when (o.status) {
-                OrderStatus.COMPLETED -> "Selesai ${o.estimate}"
-                OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP -> "Dipesan ${o.created}"
-                else -> "Estimasi selesai ${o.estimate}"
-            }
-            val pb = v.findViewById<ProgressBar>(R.id.pb)
-            val step = v.findViewById<TextView>(R.id.tvStep)
-            pb.visibility = if (o.inProgress) View.VISIBLE else View.GONE
-            step.visibility = pb.visibility
-            pb.progress = o.progress
-            step.text = "Tahap ${o.step} dari 8"
 
-            val pay = v.findViewById<Button>(R.id.btnPay)
-            pay.visibility = if (o.canPay) View.VISIBLE else View.GONE
-            pay.text = if (!o.dpPaid) "Bayar DP ${o.dp.rp()}" else "Bayar Pelunasan ${o.remaining.rp()}"
-            pay.setOnClickListener { go(PaymentActivity::class.java, o.id) }
+            v.findViewById<TextView>(R.id.tvOrderNo).text = "Order # ${o.id.removePrefix("ORD-")}"
+            v.findViewById<TextView>(R.id.tvDate).text = o.created
 
-            val inv = v.findViewById<TextView>(R.id.tvInvoice)
-            inv.visibility = if (o.status == OrderStatus.COMPLETED) View.VISIBLE else View.GONE
-            inv.setOnClickListener { go(InvoiceActivity::class.java, o.id) }
-
-            v.findViewById<ImageButton>(R.id.btnMore).setOnClickListener { anchor ->
-                PopupMenu(this@OrdersActivity, anchor).apply {
-                    menuInflater.inflate(R.menu.menu_popup_order, menu)
-                    menu.findItem(R.id.pop_cancel).isVisible = o.canCancel
-                    setOnMenuItemClickListener {
-                        when (it.itemId) {
-                            R.id.pop_track -> go(TrackingActivity::class.java, o.id)
-                            R.id.pop_invoice -> go(InvoiceActivity::class.java, o.id)
-                            R.id.pop_cancel -> confirmCancel(o) { refresh() }
-                            else -> showHelp()
-                        }
-                        true
-                    }
-                }.show()
+            val statusColor = when (o.status) {
+                OrderStatus.CANCELLED, OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED,
+                OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP -> getColor(R.color.red)
+                OrderStatus.COMPLETED -> getColor(R.color.green)
+                else -> getColor(R.color.gold_dark)
             }
+            val statusText = if (o.inProgress) "${o.statusLabel} (tahap ${o.step}/8)" else o.statusLabel
+            v.findViewById<TextView>(R.id.tvRowStatus).text = kv("Status:", statusText, statusColor)
+            v.findViewById<TextView>(R.id.tvRowTotal).text = kv("Total Tagihan:", o.total.rp())
+            v.findViewById<TextView>(R.id.tvRowService).text = kv("Layanan:", o.title)
+
+            val primary = v.findViewById<MaterialButton>(R.id.btnPrimary)
+            val cancel = v.findViewById<MaterialButton>(R.id.btnCancel)
+            val detail = v.findViewById<MaterialButton>(R.id.btnDetail)
+
+            when {
+                o.canPay -> { primary.text = "Bayar"; primary.setOnClickListener { go(PaymentActivity::class.java, o.id) } }
+                o.status == OrderStatus.COMPLETED -> { primary.text = "Invoice"; primary.setOnClickListener { go(InvoiceActivity::class.java, o.id) } }
+                o.status == OrderStatus.CANCELLED -> { primary.text = "Pesan Lagi"; primary.setOnClickListener { go(CreateOrderActivity::class.java) } }
+                else -> { primary.text = "Hubungi"; primary.setOnClickListener { showHelp() } }
+            }
+
+            val cancelable = o.status != OrderStatus.COMPLETED && o.status != OrderStatus.CANCELLED
+            cancel.isEnabled = cancelable
+            cancel.alpha = if (cancelable) 1f else 0.35f
+            cancel.setOnClickListener { confirmCancel(o) { refresh() } }
+
+            detail.setOnClickListener { go(TrackingActivity::class.java, o.id) }
             return v
         }
     }

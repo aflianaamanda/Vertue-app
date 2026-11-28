@@ -4,452 +4,252 @@
     android:id="@+id/rootProfile"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F6F8">
+    android:background="#F4F5F7">
 
-    <!-- TOOLBAR (bagian atas, navy) -->
-    <androidx.constraintlayout.widget.ConstraintLayout
+    <!-- Header: tombol kembali + judul di tengah -->
+    <LinearLayout
         android:id="@+id/headerProfile"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#0D2B4B"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         android:paddingStart="16dp"
+        android:paddingTop="12dp"
         android:paddingEnd="16dp"
+        android:paddingBottom="12dp"
         app:layout_constraintTop_toTopOf="parent">
 
-        <androidx.cardview.widget.CardView
+        <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackground"
-            app:cardBackgroundColor="#1C3F65"
-            app:cardCornerRadius="20dp"
-            app:cardElevation="0dp"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:text="@string/profile_back_symbol"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-        </androidx.cardview.widget.CardView>
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_circle_gold_outline"
+            android:contentDescription="Kembali"
+            android:padding="11dp"
+            android:src="@drawable/ic_back"
+            app:tint="@color/navy" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="@string/profile_title"
-            android:textColor="#FFFFFF"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Pengaturan"
+            android:textColor="@color/navy"
             android:textSize="18sp"
-            android:textStyle="bold"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
-    </androidx.constraintlayout.widget.ConstraintLayout>
+            android:textStyle="bold" />
 
-    <!-- KONTEN SCROLLABLE -->
+        <View
+            android:layout_width="44dp"
+            android:layout_height="44dp" />
+    </LinearLayout>
+
     <ScrollView
         android:id="@+id/svProfile"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:clipToPadding="false"
         android:overScrollMode="never"
+        android:paddingBottom="112dp"
         android:scrollbars="none"
-        app:layout_constraintBottom_toTopOf="@+id/bottomNav"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/headerProfile">
 
-        <FrameLayout
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="24dp">
 
-            <!-- Lengkung navy di belakang kartu profil -->
-            <androidx.cardview.widget.CardView
-                android:layout_width="match_parent"
-                android:layout_height="110dp"
-                android:layout_marginTop="-32dp"
-                app:cardBackgroundColor="#0D2B4B"
-                app:cardCornerRadius="32dp"
-                app:cardElevation="0dp" />
-
+            <!-- KARTU PROFIL -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingStart="20dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="20dp"
-                android:paddingBottom="24dp">
+                android:background="@drawable/bg_card"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp">
 
-                <!-- KARTU PROFIL -->
-                <androidx.cardview.widget.CardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:cardBackgroundColor="#FFFFFF"
-                    app:cardCornerRadius="20dp"
-                    app:cardElevation="3dp">
+                <FrameLayout
+                    android:layout_width="72dp"
+                    android:layout_height="72dp">
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_horizontal"
-                        android:orientation="vertical"
-                        android:paddingStart="20dp"
-                        android:paddingTop="28dp"
-                        android:paddingEnd="20dp"
-                        android:paddingBottom="24dp">
-
-                        <!-- FOTO PROFIL + TOMBOL EDIT -->
-                        <FrameLayout
-                            android:id="@+id/avatarWrapper"
-                            android:layout_width="104dp"
-                            android:layout_height="104dp">
-
-                            <androidx.cardview.widget.CardView
-                                android:id="@+id/btnAvatar"
-                                android:layout_width="96dp"
-                                android:layout_height="96dp"
-                                android:layout_gravity="center"
-                                android:clickable="true"
-                                android:focusable="true"
-                                app:cardBackgroundColor="#0D2B4B"
-                                app:cardCornerRadius="48dp"
-                                app:cardElevation="0dp">
-
-                                <TextView
-                                    android:id="@+id/tvAvatar"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:gravity="center"
-                                    android:text="@string/profile_avatar_initial"
-                                    android:textColor="#D4A353"
-                                    android:textSize="36sp"
-                                    android:textStyle="bold" />
-
-                                <ImageView
-                                    android:id="@+id/ivAvatar"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="@string/profile_photo_desc"
-                                    android:scaleType="centerCrop"
-                                    android:visibility="gone" />
-                            </androidx.cardview.widget.CardView>
-
-                            <androidx.cardview.widget.CardView
-                                android:id="@+id/btnEditPhoto"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
-                                android:layout_gravity="bottom|end"
-                                android:clickable="true"
-                                android:focusable="true"
-                                app:cardBackgroundColor="#D4A353"
-                                app:cardCornerRadius="17dp"
-                                app:cardElevation="2dp">
-
-                                <ImageView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="@string/profile_edit_photo"
-                                    android:padding="7dp"
-                                    android:src="@android:drawable/ic_menu_camera"
-                                    app:tint="#FFFFFF" />
-                            </androidx.cardview.widget.CardView>
-                        </FrameLayout>
+                    <androidx.cardview.widget.CardView
+                        android:id="@+id/btnAvatar"
+                        android:layout_width="68dp"
+                        android:layout_height="68dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        app:cardBackgroundColor="@color/navy"
+                        app:cardCornerRadius="34dp"
+                        app:cardElevation="0dp">
 
                         <TextView
-                            android:id="@+id/tvName"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="16dp"
-                            android:text="@string/profile_default_name"
-                            android:textColor="#1B2A3A"
-                            android:textSize="20sp"
+                            android:id="@+id/tvAvatar"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:text="U"
+                            android:textColor="@color/soft_gold"
+                            android:textSize="26sp"
                             android:textStyle="bold" />
+
+                        <ImageView
+                            android:id="@+id/ivAvatar"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="Foto profil"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
+                    </androidx.cardview.widget.CardView>
+
+                    <androidx.cardview.widget.CardView
+                        android:id="@+id/btnEditPhoto"
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:layout_gravity="bottom|end"
+                        android:clickable="true"
+                        android:focusable="true"
+                        app:cardBackgroundColor="@color/soft_gold"
+                        app:cardCornerRadius="13dp"
+                        app:cardElevation="2dp">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="Ubah foto profil"
+                            android:padding="5dp"
+                            android:src="@android:drawable/ic_menu_camera"
+                            app:tint="@color/white" />
+                    </androidx.cardview.widget.CardView>
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Pengguna"
+                        android:textColor="@color/navy"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvEmail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="-"
+                        android:textColor="@color/label_gray"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:id="@+id/btnEditProfile"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingTop="2dp"
+                        android:paddingBottom="2dp">
+
+                        <ImageView
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_edit"
+                            app:tint="@color/gold_dark" />
 
                         <TextView
-                            android:id="@+id/tvChangePhoto"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:padding="6dp"
-                            android:text="@string/profile_edit_photo"
-                            android:textColor="#B07F2E"
-                            android:textSize="13sp"
+                            android:layout_marginStart="6dp"
+                            android:text="Ubah Profil"
+                            android:textColor="@color/gold_dark"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
-                </androidx.cardview.widget.CardView>
-
-                <!-- INFORMASI AKUN -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginTop="24dp"
-                    android:layout_marginBottom="8dp"
-                    android:letterSpacing="0.08"
-                    android:text="@string/profile_section_account"
-                    android:textColor="#7A8794"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <androidx.cardview.widget.CardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:cardBackgroundColor="#FFFFFF"
-                    app:cardCornerRadius="16dp"
-                    app:cardElevation="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="20dp"
-                            android:paddingTop="14dp"
-                            android:paddingEnd="20dp"
-                            android:paddingBottom="14dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/profile_email"
-                                android:textColor="#7A8794"
-                                android:textSize="12sp" />
-
-                            <TextView
-                                android:id="@+id/tvEmail"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/profile_empty"
-                                android:textColor="#1B2A3A"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginStart="20dp"
-                            android:background="#EEF0F3" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="20dp"
-                            android:paddingTop="14dp"
-                            android:paddingEnd="20dp"
-                            android:paddingBottom="14dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/profile_phone"
-                                android:textColor="#7A8794"
-                                android:textSize="12sp" />
-
-                            <TextView
-                                android:id="@+id/tvPhone"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/profile_empty"
-                                android:textColor="#1B2A3A"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginStart="20dp"
-                            android:background="#EEF0F3" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="20dp"
-                            android:paddingTop="14dp"
-                            android:paddingEnd="20dp"
-                            android:paddingBottom="14dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/profile_address"
-                                android:textColor="#7A8794"
-                                android:textSize="12sp" />
-
-                            <TextView
-                                android:id="@+id/tvLocation"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/profile_empty"
-                                android:textColor="#1B2A3A"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </androidx.cardview.widget.CardView>
-
-                <!-- MENU -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginTop="24dp"
-                    android:layout_marginBottom="8dp"
-                    android:letterSpacing="0.08"
-                    android:text="@string/profile_section_more"
-                    android:textColor="#7A8794"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <androidx.cardview.widget.CardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:cardBackgroundColor="#FFFFFF"
-                    app:cardCornerRadius="16dp"
-                    app:cardElevation="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:id="@+id/btnSetting"
-                            android:layout_width="match_parent"
-                            android:layout_height="56dp"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="20dp"
-                            android:paddingEnd="20dp">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="@string/profile_setting"
-                                android:textColor="#1B2A3A"
-                                android:textSize="15sp" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/profile_chevron"
-                                android:textColor="#B5BCC4"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginStart="20dp"
-                            android:background="#EEF0F3" />
-
-                        <LinearLayout
-                            android:id="@+id/btnHelp"
-                            android:layout_width="match_parent"
-                            android:layout_height="56dp"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="20dp"
-                            android:paddingEnd="20dp">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="@string/profile_help"
-                                android:textColor="#1B2A3A"
-                                android:textSize="15sp" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/profile_chevron"
-                                android:textColor="#B5BCC4"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-
-                    </LinearLayout>
-                </androidx.cardview.widget.CardView>
-
-                <!-- TOMBOL DEMO -->
-                <androidx.cardview.widget.CardView
-                    android:id="@+id/btnDemo"
-                    android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="24dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    app:cardBackgroundColor="#FBF3E4"
-                    app:cardCornerRadius="14dp"
-                    app:cardElevation="0dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:gravity="center"
-                        android:text="@string/profile_demo"
-                        android:textColor="#9A6B1F"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                </androidx.cardview.widget.CardView>
-
-                <!-- TOMBOL KELUAR -->
-                <androidx.cardview.widget.CardView
-                    android:id="@+id/btnLogout"
-                    android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="12dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    app:cardBackgroundColor="#FFEBEE"
-                    app:cardCornerRadius="14dp"
-                    app:cardElevation="0dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:gravity="center"
-                        android:text="@string/profile_logout"
-                        android:textColor="#D32F2F"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                </androidx.cardview.widget.CardView>
+                </LinearLayout>
             </LinearLayout>
-        </FrameLayout>
+
+            <TextView
+                style="@style/ProfileSectionLabel"
+                android:text="Detail akun" />
+
+            <LinearLayout
+                android:id="@+id/cardAccount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical" />
+
+            <TextView
+                style="@style/ProfileSectionLabel"
+                android:text="Pesanan" />
+
+            <LinearLayout
+                android:id="@+id/cardOrders"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical" />
+
+            <TextView
+                style="@style/ProfileSectionLabel"
+                android:text="Umum" />
+
+            <LinearLayout
+                android:id="@+id/cardGeneral"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical" />
+
+            <TextView
+                style="@style/ProfileSectionLabel"
+                android:text="Lainnya" />
+
+            <LinearLayout
+                android:id="@+id/cardMore"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical" />
+        </LinearLayout>
     </ScrollView>
 
-    <!-- TAB BAWAH: memakai layout yang sama persis dengan semua halaman lain -->
-    <include
-        android:id="@+id/bottomNav"
-        layout="@layout/view_bottom_nav"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        app:layout_constraintBottom_toBottomOf="parent" />
+    <!-- Menu bawah melayang: sama persis dengan Beranda, Pesanan, Tracking -->
+    <androidx.cardview.widget.CardView
+        android:id="@+id/cardFloatingNav"
+        android:layout_width="0dp"
+        android:layout_height="64dp"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="24dp"
+        app:cardBackgroundColor="@color/white"
+        app:cardCornerRadius="32dp"
+        app:cardElevation="8dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <include layout="@layout/view_bottom_nav" />
+    </androidx.cardview.widget.CardView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

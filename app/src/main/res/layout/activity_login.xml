@@ -1,173 +1,265 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootLogin"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F4F4F4"
-    android:fillViewport="true">
+    android:background="@color/navy">
 
-    <LinearLayout
+    <!-- Top Header Image Area (30% Height) -->
+    <ImageView
+        android:id="@+id/ivHeaderBg"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="0dp"
+        android:contentDescription="Header Background"
+        android:scaleType="centerCrop"
+        android:src="@drawable/bg_interior"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHeight_percent="0.30"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
-        <!-- BAGIAN GAMBAR ATAS (Tinggi dikurangi jadi 250dp) -->
-        <FrameLayout
+    <!-- Dark Overlay over header image -->
+    <View
+        android:id="@+id/vHeaderOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/navy_overlay"
+        app:layout_constraintBottom_toBottomOf="@id/ivHeaderBg"
+        app:layout_constraintEnd_toEndOf="@id/ivHeaderBg"
+        app:layout_constraintStart_toStartOf="@id/ivHeaderBg"
+        app:layout_constraintTop_toTopOf="@id/ivHeaderBg" />
+
+    <!-- Steering Wheel Icon Centered in Middle of Top Header Background (100dp x 100dp) -->
+    <ImageView
+        android:id="@+id/ivHeaderSteeringWheel"
+        android:layout_width="100dp"
+        android:layout_height="100dp"
+        android:contentDescription="Steering Wheel Icon"
+        android:src="@drawable/virtue_arch_accent"
+        app:layout_constraintBottom_toBottomOf="@id/ivHeaderBg"
+        app:layout_constraintEnd_toEndOf="@id/ivHeaderBg"
+        app:layout_constraintStart_toStartOf="@id/ivHeaderBg"
+        app:layout_constraintTop_toTopOf="@id/ivHeaderBg" />
+
+    <!-- Circular Back Button on Top Left -->
+    <ImageButton
+        android:id="@+id/btnBack"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="48dp"
+        android:background="@drawable/bg_circle_navy_outline"
+        android:contentDescription="Back"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_back"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:tint="@color/white" />
+
+    <!-- Warm Beige Curved Wave Bottom Sheet Container (74% Height, Higher Up Wave Boundary) -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/sheetLoginContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="@drawable/bg_bottom_sheet_login_wave"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHeight_percent="0.74"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <ScrollView
+            android:id="@+id/scrollLogin"
             android:layout_width="match_parent"
-            android:layout_height="250dp">
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:paddingStart="28dp"
+            android:paddingTop="48dp"
+            android:paddingEnd="28dp"
+            android:paddingBottom="24dp">
 
-            <ImageView
+            <androidx.constraintlayout.widget.ConstraintLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:scaleType="centerCrop"
-                android:src="@drawable/bg_interior" />
+                android:layout_height="wrap_content">
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="#B30D2B4B" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="24dp">
-
+                <!-- Title: Selamat Datang Kembali -->
                 <TextView
+                    android:id="@+id/tvWelcomeTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Selamat Datang Kembali"
+                    android:textColor="@color/navy"
+                    android:textSize="26sp"
+                    android:textStyle="bold"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent" />
+
+                <!-- Subtitle: Masuk ke akun Anda -->
+                <TextView
+                    android:id="@+id/tvWelcomeSubtitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Masuk ke akun Anda"
+                    android:textColor="@color/soft_gold"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/tvWelcomeTitle" />
+
+                <!-- Email Input Field -->
+                <LinearLayout
+                    android:id="@+id/layoutEmailField"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="28dp"
+                    android:background="@drawable/bg_input_field"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/tvWelcomeSubtitle">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="Email Icon"
+                        android:src="@drawable/ic_email"
+                        app:tint="@color/navy" />
+
+                    <EditText
+                        android:id="@+id/etEmail"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="12dp"
+                        android:background="@null"
+                        android:fontFamily="sans-serif-medium"
+                        android:hint="Email"
+                        android:inputType="textEmailAddress"
+                        android:textColor="@color/navy"
+                        android:textColorHint="@color/muted"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <!-- Password Input Field -->
+                <LinearLayout
+                    android:id="@+id/layoutPasswordField"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_input_field"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/layoutEmailField">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="Lock Icon"
+                        android:src="@drawable/ic_lock"
+                        app:tint="@color/navy" />
+
+                    <EditText
+                        android:id="@+id/etPassword"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:background="@null"
+                        android:fontFamily="sans-serif-medium"
+                        android:hint="Kata Sandi"
+                        android:inputType="textPassword"
+                        android:textColor="@color/navy"
+                        android:textColorHint="@color/muted"
+                        android:textSize="14sp" />
+
+                    <ImageButton
+                        android:id="@+id/btnTogglePassword"
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Toggle Password"
+                        android:src="@drawable/ic_eye"
+                        app:tint="@color/navy" />
+                </LinearLayout>
+
+                <!-- Options Row: Checkbox "Ingat Saya" & "Lupa Kata Sandi?" -->
+                <CheckBox
+                    android:id="@+id/cbRememberMe"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Vtrack."
-                    android:textColor="#FFFFFF"
-                    android:textSize="34sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="12dp"
+                    android:buttonTint="@color/navy"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Ingat Saya"
+                    android:textColor="@color/navy"
+                    android:textSize="13sp"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/layoutPasswordField" />
 
                 <TextView
+                    android:id="@+id/tvForgot"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="INTERIOR MOBIL SPECIALIST"
-                    android:textColor="#F5B041"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:padding="8dp"
+                    android:text="Lupa Kata Sandi?"
+                    android:textColor="@color/soft_gold"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:layout_constraintBottom_toBottomOf="@id/cbRememberMe"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toTopOf="@id/cbRememberMe" />
 
+                <!-- Main Login Capsule Button (Solid Navy) -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLogin"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="24dp"
+                    android:backgroundTint="@color/navy"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Masuk"
+                    android:textAllCaps="false"
+                    android:textColor="@color/white"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="27dp"
+                    app:elevation="2dp"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/cbRememberMe" />
+
+                <!-- Footer Link to Register -->
                 <TextView
+                    android:id="@+id/tvRegister"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
-                    android:text="Hai, welcome back!"
-                    android:textColor="#FFFFFF"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:padding="8dp"
+                    android:text="Belum punya akun? Daftar"
+                    android:textColor="@color/navy"
+                    android:textSize="14sp"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/btnLogin" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Masuk untuk memesan layanan dan memantau pengerjaan mobilmu."
-                    android:textColor="#CCCCCC"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </FrameLayout>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+        </ScrollView>
 
-        <!-- BAGIAN FORM PUTIH (Ditarik ke atas pakai marginTop minus) -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="20dp"
-            android:layout_marginTop="-40dp"
-            android:background="@android:drawable/editbox_background_normal"
-            android:orientation="vertical"
-            android:padding="24dp">
+    </androidx.constraintlayout.widget.ConstraintLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Email"
-                android:textColor="#333333"
-                android:textStyle="bold" />
-
-            <EditText
-                android:id="@+id/etEmail"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="8dp"
-                android:background="@android:drawable/editbox_background_normal"
-                android:hint="email@gmail.com"
-                android:inputType="textEmailAddress"
-                android:paddingHorizontal="16dp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="Kata sandi"
-                android:textColor="#333333"
-                android:textStyle="bold" />
-
-            <EditText
-                android:id="@+id/etPassword"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="8dp"
-                android:background="@android:drawable/editbox_background_normal"
-                android:hint="••••••••"
-                android:inputType="textPassword"
-                android:paddingHorizontal="16dp" />
-
-            <TextView
-                android:id="@+id/tvForgot"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="end"
-                android:layout_marginTop="12dp"
-                android:text="Lupa kata sandi?"
-                android:textColor="#F5B041"
-                android:textStyle="bold"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnLogin"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="20dp"
-                android:backgroundTint="#0D2B4B"
-                android:text="Masuk"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-
-        </LinearLayout>
-
-        <!-- TEKS DAFTAR -->
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:layout_marginTop="24dp"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Belum punya akun? "
-                android:textColor="#666666" />
-
-            <TextView
-                android:id="@+id/tvRegister"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Daftar sekarang"
-                android:textColor="#F5B041"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- FOOTER -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginVertical="32dp"
-            android:gravity="center"
-            android:text="Jl. Danau Sunter Utara Blok Jl No.6, Jakarta Utara"
-            android:textColor="#999999"
-            android:textSize="12sp" />
-
-    </LinearLayout>
-</ScrollView>
+</androidx.constraintlayout.widget.ConstraintLayout>

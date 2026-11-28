@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -13,48 +16,20 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-
-private const val MAX_PROOF_BYTES = 2L * 1024 * 1024
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 
 class PaymentActivity : BaseActivity() {
-    private var proof: Uri? = null
+    /** File bukti yang sudah disalin ke penyimpanan aplikasi (null = belum upload). */
+    private var proofFile: File? = null
     private lateinit var order: Order
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@registerForActivityResult
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        try {
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        } catch (e: Exception) {
-        }
-        val realMime = bounds.outMimeType ?: ""
-        val validImage = bounds.outWidth > 0 && bounds.outHeight > 0 && (realMime == "image/jpeg" || realMime == "image/png")
-        when {
-            !validImage -> toast("Format harus JPG atau PNG dan berkas harus gambar yang valid")
-            measureSize(uri) > MAX_PROOF_BYTES -> toast("Ukuran foto maksimal 2 MB")
-            else -> {
-                proof = uri
-                findViewById<ImageView>(R.id.ivPreview).apply { setImageURI(uri); visibility = View.VISIBLE }
-                findViewById<View>(R.id.tvUploadHint).visibility = View.GONE
-                findViewById<View>(R.id.ivUploadIcon).visibility = View.GONE
-            }
-        }
-    }
-
-    private fun measureSize(uri: Uri): Long {
-        var total = 0L
-        val buffer = ByteArray(8192)
-        try {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                while (total <= MAX_PROOF_BYTES) {
-                    val n = stream.read(buffer)
-                    if (n < 0) break
-                    total += n
-                }
-            }
-        } catch (e: Exception) {
-        }
-        return total
+        if (uri != null) handlePicked(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,76 +45,167 @@ class PaymentActivity : BaseActivity() {
         }
 
         setContentView(R.layout.activity_payment)
+        setupHeader("Pembayaran")
+        setupInsets()
 
         val settle = o.dpPaid
-        setupHeader(if (settle) "Pelunasan" else "Pembayaran DP")
-        findViewById<TextView>(R.id.tvAmountLbl).text = if (settle) "SISA PELUNASAN" else "TOTAL DP (50%)"
+
+        // Ringkasan pembayaran
+        val estimatedRange = o.note.substringAfter("Estimasi katalog: ", "").substringBefore(". DP")
+        val hasRangeEstimate = estimatedRange.isNotBlank()
+        findViewById<TextView>(R.id.tvSumOrder).text = "#${o.id}"
+        findViewById<TextView>(R.id.tvSumType).text = if (settle) "Pelunasan" else "DP (50%)"
+        findViewById<TextView>(R.id.tvSumTotal).text =
+            if (hasRangeEstimate) estimatedRange else o.total.rp()
+        findViewById<TextView>(R.id.tvAmountLbl).text =
+            if (settle) "Sisa pelunasan" else if (hasRangeEstimate) "DP awal (50% batas bawah)" else "Total bayar"
         findViewById<TextView>(R.id.tvAmount).text = o.payAmount.rp()
-
-        val priceNote = if (o.priceConfirmed) "Harga final telah dikonfirmasi Vertue." else "Harga bersifat estimasi. Menunggu konfirmasi harga final dari Vertue."
-        val subText = "Pesanan #${o.id} · ${o.title}" + if (!settle) "\nBayar sebelum ${o.dpDeadline}\n$priceNote" else ""
-        findViewById<TextView>(R.id.tvAmountSub).text = subText
-
-        val tvAcc = findViewById<TextView>(R.id.tvAccount)
-        tvAcc.text = "$ACCOUNT_NO\na.n. $ACCOUNT_HOLDER"
-
-        findViewById<Button>(R.id.btnCopy).setOnClickListener {
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("rek", ACCOUNT_NO.replace(" ", "")))
-            toast("Nomor rekening disalin")
+        findViewById<TextView>(R.id.tvPayNote).text = when {
+            hasRangeEstimate && !o.priceConfirmed ->
+                "Rentang harga masih estimasi. DP dihitung dari batas bawah rentang; harga final dan sisa tagihan dikonfirmasi setelah inspeksi."
+            o.priceConfirmed -> "Harga final telah dikonfirmasi Vertue."
+            else -> "Harga bersifat estimasi dan dapat disesuaikan oleh Vertue setelah inspeksi."
         }
 
-        tvAcc.setOnClickListener {
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("rek", ACCOUNT_NO.replace(" ", "")))
+        findViewById<TextView>(R.id.tvAmountSub).text =
+            if (settle) "Lunasi sisa tagihan lewat transfer ke rekening BCA di atas."
+            else "Transfer ke rekening BCA di atas sebelum ${o.dpDeadline}."
+
+        // Rekening tujuan
+        findViewById<TextView>(R.id.tvAccount).text = ACCOUNT_NO
+        findViewById<TextView>(R.id.tvHolder).text = "a.n. $ACCOUNT_HOLDER"
+
+        val copy = View.OnClickListener {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("rek", ACCOUNT_NO.replace(" ", "")))
             toast("Nomor rekening disalin")
         }
+        findViewById<View>(R.id.btnCopy).setOnClickListener(copy)
+        findViewById<View>(R.id.tvAccount).setOnClickListener(copy)
 
-        val btn = findViewById<Button>(R.id.btnSend)
+        // Upload bukti
         findViewById<View>(R.id.boxUpload).setOnClickListener { picker.launch("image/*") }
 
-        btn.setOnClickListener {
-            if (proof == null) {
+        // Kirim bukti
+        findViewById<Button>(R.id.btnSend).setOnClickListener {
+            val f = proofFile
+            if (f == null || !f.exists()) {
                 toast("Upload bukti transfer terlebih dahulu")
                 return@setOnClickListener
             }
-            if (!order.dpPaid && !order.priceConfirmed) {
-                toast("Pembayaran belum dapat diproses. Menunggu konfirmasi harga final dari Vertue")
-                return@setOnClickListener
-            }
-            submitProof()
+            Repo.submitProof(order, order.dpPaid, f.absolutePath)
+            Repo.save(applicationContext)
+            showSuccessDialog()
         }
     }
 
-    private fun submitProof() {
-        Repo.submitProof(order, order.dpPaid, proof?.toString() ?: "")
-        showSuccessDialog()
+    /**
+     * Baca gambar yang dipilih, perkecil (maks 1280 px), perbaiki rotasi,
+     * lalu simpan sebagai JPEG di penyimpanan internal aplikasi.
+     * Tidak ada batas ukuran file asli: foto besar dari kamera tetap bisa diunggah.
+     */
+    private fun handlePicked(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.isEmpty()) {
+                toast("Gagal membuka gambar")
+                return
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                toast("File yang dipilih bukan gambar yang valid")
+                return
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > 2000 || bounds.outHeight / sample > 2000) sample *= 2
+            var bmp = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+            if (bmp == null) {
+                toast("Gambar tidak dapat dibaca")
+                return
+            }
+
+            val degrees = readRotation(bytes)
+            if (degrees != 0f) {
+                val m = Matrix().apply { postRotate(degrees) }
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            val longest = maxOf(bmp.width, bmp.height)
+            if (longest > 1280) {
+                val r = 1280f / longest
+                bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * r).toInt(), (bmp.height * r).toInt(), true)
+            }
+
+            val dir = File(filesDir, "proofs").apply { mkdirs() }
+            val file = File(dir, "${order.id}_${if (order.dpPaid) "final" else "dp"}.jpg")
+            FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            proofFile = file
+
+            findViewById<ImageView>(R.id.ivPreview).apply {
+                setImageBitmap(bmp)
+                visibility = View.VISIBLE
+            }
+            findViewById<View>(R.id.ivUploadIcon).visibility = View.GONE
+            findViewById<TextView>(R.id.tvUploadHint).apply {
+                text = "Ketuk untuk mengganti foto"
+                visibility = View.VISIBLE
+            }
+            toast("Bukti transfer siap dikirim")
+        } catch (e: Exception) {
+            toast("Gagal memproses gambar")
+        }
+    }
+
+    private fun readRotation(bytes: ByteArray): Float = try {
+        val exif = ExifInterface(ByteArrayInputStream(bytes))
+        when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    } catch (e: Exception) {
+        0f
+    }
+
+    /** Header terang -> ikon status bar gelap; jarak atas = status bar, jarak bawah = tombol navigasi. */
+    private fun setupInsets() {
+        val root = findViewById<View>(R.id.rootPay)
+        val header = findViewById<View>(R.id.headerPay)
+        val sheet = findViewById<View>(R.id.sheetPay)
+        WindowCompat.getInsetsController(window, header).isAppearanceLightStatusBars = true
+        val headerTop = header.paddingTop
+        val sheetBottom = sheet.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            header.setPadding(header.paddingLeft, headerTop + bars.top, header.paddingRight, header.paddingBottom)
+            sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, sheetBottom + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun showSuccessDialog() {
-        val dialogView = layoutInflater.inflate(R.layout.dialog_success, null)
+        val view = layoutInflater.inflate(R.layout.dialog_success, null)
         val dialog = AlertDialog.Builder(this)
-            .setView(dialogView)
+            .setView(view)
             .setCancelable(false)
             .create()
-
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
 
-        val title = dialogView.findViewById<TextView>(R.id.tvSuccessTitle)
-        val desc = dialogView.findViewById<TextView>(R.id.tvSuccessDesc)
+        view.findViewById<TextView>(R.id.tvSuccessTitle).text = "Pembayaran Telah Terkirim"
+        view.findViewById<TextView>(R.id.tvSuccessDesc).text = if (order.dpPaid)
+            "Bukti pelunasan Anda sedang diverifikasi oleh petugas Vertue. Status pesanan akan diperbarui setelah verifikasi selesai."
+        else
+            "Bukti DP Anda sedang diverifikasi oleh petugas Vertue. Pesanan mulai diproses setelah DP terkonfirmasi."
 
-        if (order.dpPaid) {
-            title.text = "Bukti Pelunasan Terkirim"
-            desc.text = "Bukti pelunasan Anda sedang diverifikasi oleh petugas Vertue. Status pesanan akan diperbarui setelah verifikasi selesai."
-        } else {
-            title.text = "Bukti DP Terkirim"
-            desc.text = "Bukti DP Anda sedang diverifikasi oleh petugas Vertue. Pesanan mulai diproses setelah DP terkonfirmasi."
-        }
-
-        dialogView.findViewById<Button>(R.id.btnSuccessOk).setOnClickListener {
+        view.findViewById<Button>(R.id.btnSuccessOk).setOnClickListener {
             dialog.dismiss()
             startActivity(Intent(this, OrdersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             finish()
         }
-
         dialog.show()
     }
 }

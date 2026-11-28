@@ -5,22 +5,36 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import com.google.android.material.button.MaterialButton
+
+/** 0 = tidak ada driver aktif, 1 = driver menuju lokasi jemput, 2 = mobil ke workshop, 3 = diantar kembali */
+fun trackPhase(o: Order): Int = when {
+    o.status == OrderStatus.DELIVERING -> 3
+    o.isPickup && o.dpPaid && !o.cancelled && o.step <= 2 -> o.step
+    else -> 0
+}
 
 class TrackingActivity : BaseActivity() {
     private var selectedId: String? = null
+
+    private val stepIcons = intArrayOf(
+        R.drawable.ic_step_confirm, R.drawable.ic_step_inspect, R.drawable.ic_step_dismantle, R.drawable.ic_step_pattern,
+        R.drawable.ic_step_sew, R.drawable.ic_step_install, R.drawable.ic_step_finish, R.drawable.ic_step_ready
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedId = savedInstanceState?.getString("selectedId")
         setContentView(R.layout.activity_tracking)
-        setupHeader("Tracking Pesanan")
+        setupHeader("Lacak Pesanan")
         setupBottomNav(R.id.nav_tracking)
-        findViewById<Button>(R.id.btnContact).setOnClickListener { showHelp() }
+        applyTopInset(findViewById(R.id.layoutTrackHeader))
+        findViewById<View>(R.id.btnContact).setOnClickListener { showHelp() }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -48,115 +62,37 @@ class TrackingActivity : BaseActivity() {
 
     private fun bind() {
         val o = Repo.find(selectedId ?: intent.getStringExtra("id")) ?: Repo.active() ?: Repo.orders.firstOrNull()
-        val btnPick = findViewById<Button>(R.id.btnPickOrder)
+
+        val btnPick = findViewById<MaterialButton>(R.id.btnPickOrder)
         btnPick.visibility = if (Repo.orders.size > 1) View.VISIBLE else View.GONE
         btnPick.text = if (o != null) "Pesanan #${o.id} · Pilih pesanan lain" else "Pilih pesanan"
         btnPick.setOnClickListener { showOrderPicker() }
+
         val content = findViewById<View>(R.id.content)
         val empty = findViewById<View>(R.id.tvEmpty)
+        val btnTrack = findViewById<View>(R.id.btnTrackLive)
 
         if (o == null) {
             content.visibility = View.GONE
+            btnTrack.visibility = View.GONE
             empty.visibility = View.VISIBLE
             return
         }
 
         content.visibility = View.VISIBLE
+        btnTrack.visibility = View.VISIBLE
         empty.visibility = View.GONE
 
-        val cardDriver = findViewById<View>(R.id.cardDriver)
-        val d = o.driver
+        // Tombol utama "Lacak Pesanan" -> halaman posisi langsung
+        btnTrack.setOnClickListener { go(LiveTrackingActivity::class.java, o.id) }
 
-        val phase = when {
-            o.status == OrderStatus.DELIVERING -> 3
-            o.isPickup && o.dpPaid && !o.cancelled && o.step <= 2 -> o.step
-            else -> 0
-        }
+        bindDriver(o)
 
-        if (d != null && phase != 0) {
-            cardDriver.visibility = View.VISIBLE
-            findViewById<TextView>(R.id.tvDriverName).text = d.name
-            findViewById<TextView>(R.id.tvDriverPlate).text = "Plat: ${d.plate}"
-
-            val addrLabel = if (phase == 3) "Alamat antar: " else "Lokasi jemput: "
-            findViewById<TextView>(R.id.tvPickupAddress).text = "$addrLabel${o.pickupAddress}"
-
-            val tvStatus = findViewById<TextView>(R.id.tvPickupStatus)
-            val tvEta = findViewById<TextView>(R.id.tvEta)
-            val btnConfirm = findViewById<Button>(R.id.btnConfirmPickup)
-
-            if (phase == 1) {
-                tvStatus.text = "Driver sedang menuju lokasi Anda"
-                tvEta.visibility = View.VISIBLE
-                tvEta.text = "Estimasi tiba: 15 menit lagi"
-                btnConfirm.visibility = View.VISIBLE
-                btnConfirm.text = "Konfirmasi serah terima"
-                btnConfirm.setOnClickListener {
-                    AlertDialog.Builder(this)
-                        .setTitle("Konfirmasi Penjemputan")
-                        .setMessage("Apakah driver sudah menjemput mobil Anda?")
-                        .setPositiveButton("Ya, Sudah") { _, _ ->
-                            o.step = 2
-                            Repo.orders.remove(o)
-                            Repo.orders.add(0, o)
-                            toast("Status diperbarui: Mobil menuju workshop")
-                            bind()
-                        }
-                        .setNegativeButton("Belum", null)
-                        .show()
-                }
-            } else if (phase == 2) {
-                tvStatus.text = "Mobil dalam perjalanan ke workshop"
-                tvEta.visibility = View.VISIBLE
-                tvEta.text = "Estimasi tiba di workshop: 20 menit lagi"
-                btnConfirm.visibility = View.GONE
-            } else if (phase == 3) {
-                tvStatus.text = "Driver sedang mengantar mobil Anda"
-                tvEta.visibility = View.VISIBLE
-                tvEta.text = "Estimasi tiba di lokasi: 30 menit lagi"
-                btnConfirm.visibility = View.VISIBLE
-                btnConfirm.text = "Mobil sudah diterima"
-                btnConfirm.setOnClickListener {
-                    o.delivered = true
-                    toast("Terima kasih! Pesanan selesai.")
-                    bind()
-                }
-            }
-
-            val btnCall = findViewById<Button>(R.id.btnCallDriver)
-            btnCall.setOnClickListener {
-                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${d.phone}"))
-                try { startActivity(intent) } catch (e: Exception) { toast("Aplikasi Telepon tidak tersedia") }
-            }
-
-            val btnMap = findViewById<Button>(R.id.btnMapDriver)
-            btnMap.text = if (phase == 3) "Lacak Pengantaran" else "Lacak Posisi"
-            btnMap.setOnClickListener {
-                if (phase == 1 || phase == 3) {
-                    val dialogView = layoutInflater.inflate(R.layout.dialog_tracking_driver, null)
-                    val dialog = AlertDialog.Builder(this).setView(dialogView).create()
-                    dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-
-                    val titleMsg = if (phase == 3) "Driver (${d.name}) sedang mengantar mobil Anda." else "Driver (${d.name}) sedang dalam perjalanan menuju lokasi Anda."
-                    dialogView.findViewById<TextView>(R.id.tvTrackingStatus).text = titleMsg
-                    dialogView.findViewById<Button>(R.id.btnCloseDialog).setOnClickListener { dialog.dismiss() }
-                    dialog.show()
-                } else {
-                    val gmmIntentUri = Uri.parse("geo:0,0?q=Vertue+Interior+Workshop")
-                    val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri)
-                    mapIntent.setPackage("com.google.android.apps.maps")
-                    try { startActivity(mapIntent) } catch (e: Exception) {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=Vertue+Interior+Workshop")))
-                    }
-                }
-            }
-        } else {
-            cardDriver.visibility = View.GONE
-        }
-
-        findViewById<TextView>(R.id.tvOrderId).text = "PESANAN #${o.id}"
+        // Kartu produk + detail
         findViewById<TextView>(R.id.tvOrderTitle).text = o.title
         findViewById<TextView>(R.id.tvOrderNote).text = o.note.ifBlank { "Dipesan ${o.created}" }
+        findViewById<TextView>(R.id.tvPrice).text = o.total.rp()
+        findViewById<TextView>(R.id.tvOrderId).text = o.id
         findViewById<TextView>(R.id.tvEstimate).text = if (o.estimate == "menyusul") "Menyusul" else o.estimate
 
         val stage = if (!o.dpPaid) 0 else if (o.done) 8 else o.step
@@ -176,27 +112,111 @@ class TrackingActivity : BaseActivity() {
             OrderStatus.CANCELLED       -> "Pesanan dibatalkan."
         }
 
-        val bill = findViewById<Button>(R.id.btnBill)
+        // Pembayaran
+        findViewById<TextView>(R.id.tvPayInfo).text = when {
+            o.paidFull -> "Lunas"
+            o.dpPaid -> "DP lunas · sisa ${o.remaining.rp()}"
+            else -> "DP ${o.dp.rp()} belum dibayar"
+        }
+        val bill = findViewById<MaterialButton>(R.id.btnBill)
         val toPay = o.status == OrderStatus.WAITING_DP || o.status == OrderStatus.DP_REJECTED
         bill.text = if (toPay) "Bayar DP" else "Lihat tagihan"
         bill.setOnClickListener { go(if (toPay) PaymentActivity::class.java else InvoiceActivity::class.java, o.id) }
 
+        bindTimeline(o)
+    }
+
+    private fun bindDriver(o: Order) {
+        val cardDriver = findViewById<View>(R.id.cardDriver)
+        val d = o.driver
+        val phase = trackPhase(o)
+        if (d == null || phase == 0) {
+            cardDriver.visibility = View.GONE
+            return
+        }
+        cardDriver.visibility = View.VISIBLE
+        findViewById<TextView>(R.id.tvDriverName).text = d.name
+        findViewById<TextView>(R.id.tvDriverPlate).text = "Plat: ${d.plate}"
+
+        val addrLabel = if (phase == 3) "Alamat antar: " else "Lokasi jemput: "
+        findViewById<TextView>(R.id.tvPickupAddress).text = "$addrLabel${o.pickupAddress}"
+
+        val tvStatus = findViewById<TextView>(R.id.tvPickupStatus)
+        val tvEta = findViewById<TextView>(R.id.tvEta)
+        val btnConfirm = findViewById<MaterialButton>(R.id.btnConfirmPickup)
+        tvEta.visibility = View.VISIBLE
+
+        when (phase) {
+            1 -> {
+                tvStatus.text = "Driver sedang menuju lokasi Anda"
+                tvEta.text = "Estimasi tiba: 15 menit lagi"
+                btnConfirm.visibility = View.VISIBLE
+                btnConfirm.text = "Konfirmasi serah terima"
+                btnConfirm.setOnClickListener {
+                    AlertDialog.Builder(this)
+                        .setTitle("Konfirmasi Penjemputan")
+                        .setMessage("Apakah driver sudah menjemput mobil Anda?")
+                        .setPositiveButton("Ya, Sudah") { _, _ ->
+                            o.step = 2
+                            Repo.orders.remove(o)
+                            Repo.orders.add(0, o)
+                            toast("Status diperbarui: Mobil menuju workshop")
+                            bind()
+                        }
+                        .setNegativeButton("Belum", null)
+                        .show()
+                }
+            }
+            2 -> {
+                tvStatus.text = "Mobil dalam perjalanan ke workshop"
+                tvEta.text = "Estimasi tiba di workshop: 20 menit lagi"
+                btnConfirm.visibility = View.GONE
+            }
+            else -> {
+                tvStatus.text = "Driver sedang mengantar mobil Anda"
+                tvEta.text = "Estimasi tiba di lokasi: 30 menit lagi"
+                btnConfirm.visibility = View.VISIBLE
+                btnConfirm.text = "Mobil sudah diterima"
+                btnConfirm.setOnClickListener {
+                    o.delivered = true
+                    toast("Terima kasih! Pesanan selesai.")
+                    bind()
+                }
+            }
+        }
+
+        findViewById<View>(R.id.btnCallDriver).setOnClickListener {
+            try { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${d.phone}"))) }
+            catch (e: Exception) { toast("Aplikasi Telepon tidak tersedia") }
+        }
+    }
+
+    private fun bindTimeline(o: Order) {
         val box = findViewById<LinearLayout>(R.id.timeline)
         box.removeAllViews()
         for (i in 1..8) {
             val row = LayoutInflater.from(this).inflate(R.layout.item_timeline, box, false)
             val done = o.dpPaid && (o.done || i < o.step)
             val active = o.dpPaid && !o.done && i == o.step
-            val dot = row.findViewById<View>(R.id.dot)
+
+            row.findViewById<View>(R.id.dot).setBackgroundResource(
+                if (done) R.drawable.step_done else if (active) R.drawable.step_active else R.drawable.step_todo
+            )
             val line = row.findViewById<View>(R.id.line)
-            val title = row.findViewById<TextView>(R.id.tvStepTitle)
-            dot.setBackgroundResource(if (done) R.drawable.dot_done else if (active) R.drawable.dot_active else R.drawable.dot_todo)
-            line.setBackgroundColor(getColor(if (done) R.color.gold else R.color.line))
+            line.setBackgroundColor(getColor(if (done) R.color.gold else R.color.card_line))
             if (i == 8) line.visibility = View.INVISIBLE
+
+            val title = row.findViewById<TextView>(R.id.tvStepTitle)
             title.text = Repo.steps[i - 1]
-            title.setTextColor(getColor(if (done || active) R.color.ink else R.color.muted))
+            title.setTextColor(getColor(if (done || active) R.color.navy else R.color.label_gray))
+
             row.findViewById<TextView>(R.id.tvStepSub).text =
-                o.info.getOrNull(i - 1) ?: (if (done) "Selesai" else "Estimasi menyusul")
+                o.info.getOrNull(i - 1)?.ifBlank { null } ?: (if (done) "Selesai" else "Estimasi menyusul")
+
+            val icon = row.findViewById<ImageView>(R.id.ivStepIcon)
+            icon.setImageResource(stepIcons[i - 1])
+            icon.setColorFilter(if (done || active) getColor(R.color.navy) else 0xFFB4BBC8.toInt())
+
             row.findViewById<View>(R.id.chipNow).visibility = if (active) View.VISIBLE else View.GONE
             row.findViewById<View>(R.id.photos).visibility = if (active && i == 5) View.VISIBLE else View.GONE
             box.addView(row)

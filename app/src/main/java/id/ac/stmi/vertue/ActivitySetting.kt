@@ -1,13 +1,18 @@
 package id.ac.stmi.vertue
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Patterns
 import android.view.View
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.inputmethod.EditorInfo
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.core.view.WindowCompat
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textfield.TextInputEditText
+import java.io.File
 
 class ActivitySetting : BaseActivity() {
 
@@ -20,16 +25,22 @@ class ActivitySetting : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setting)
         setupHeader("Pengaturan Akun")
+
+        val header = findViewById<View>(R.id.headerRoot)
         applyEdgeInsets(
             findViewById(R.id.settingRoot),
-            findViewById(R.id.headerRoot),
+            header,
             findViewById(R.id.settingScroll)
         )
+        // Header terang -> ikon status bar gelap
+        WindowCompat.getInsetsController(window, header).isAppearanceLightStatusBars = true
 
         etName = findViewById(R.id.etName)
         etEmail = findViewById(R.id.etEmail)
         etPhone = findViewById(R.id.etPhone)
         etAddress = findViewById(R.id.etAddress)
+
+        bindSummary()
 
         // Isi form hanya saat pertama dibuka (bukan saat layar diputar) agar ketikan tidak hilang
         if (savedInstanceState == null) {
@@ -48,6 +59,28 @@ class ActivitySetting : BaseActivity() {
             })
         }
         findViewById<View>(R.id.btnSave).setOnClickListener { save() }
+    }
+
+    /** Kartu ringkas di atas form: foto/inisial, nama, dan email. */
+    private fun bindSummary() {
+        val name = Session.name(this).ifBlank { "Pengguna" }
+        findViewById<TextView>(R.id.tvSetName).text = name
+        findViewById<TextView>(R.id.tvSetEmail).text = Session.email(this).ifBlank { "-" }
+
+        val tvAvatar = findViewById<TextView>(R.id.tvSetAvatar)
+        val ivAvatar = findViewById<ImageView>(R.id.ivSetAvatar)
+        tvAvatar.text = name.take(1).uppercase()
+
+        val file = File(filesDir, "profile_${Session.uid(this)}.jpg")
+        val bmp = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+        if (bmp != null) {
+            ivAvatar.setImageBitmap(bmp)
+            ivAvatar.visibility = View.VISIBLE
+            tvAvatar.visibility = View.GONE
+        } else {
+            ivAvatar.visibility = View.GONE
+            tvAvatar.visibility = View.VISIBLE
+        }
     }
 
     private fun save() {

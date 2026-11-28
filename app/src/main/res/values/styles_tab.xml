@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Animasi pindah halaman dimatikan total untuk halaman menu bawah -->
+    <style name="Animation.Vertue.None" parent="@android:style/Animation">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
+        <item name="android:taskOpenEnterAnimation">@null</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@null</item>
+        <item name="android:taskToFrontEnterAnimation">@null</item>
+        <item name="android:taskToFrontExitAnimation">@null</item>
+        <item name="android:taskToBackEnterAnimation">@null</item>
+        <item name="android:taskToBackExitAnimation">@null</item>
+    </style>
+
+    <!-- Tema untuk Beranda, Pesanan, Tracking, Profil:
+         latar sama dengan halaman (tidak ada kedip putih) dan tanpa animasi -->
+    <style name="Theme.Vertue.Tab" parent="Theme.Vertue">
+        <item name="android:windowBackground">@color/page_bg</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Vertue.None</item>
+    </style>
+</resources>

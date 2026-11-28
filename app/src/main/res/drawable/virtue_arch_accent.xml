@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <!-- Outer Steering Wheel Rim -->
+    <path
+        android:pathData="M 50,4 A 46,46 0 1,1 49.9,4 Z"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="3.5"
+        android:fillColor="#00000000"/>
+
+    <!-- Inner Metallic Accent Ring -->
+    <path
+        android:pathData="M 50,11 A 39,39 0 1,1 49.9,11 Z"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="1.5"
+        android:fillColor="#00000000"/>
+
+    <!-- Leather Side Grips (Left & Right Textures) -->
+    <path
+        android:pathData="M 8,36 C 5,45 5,55 8,64 M 92,36 C 95,45 95,55 92,64"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="4"/>
+
+    <!-- 12 o'clock Racing Stripe Marker -->
+    <path
+        android:pathData="M 50,1 L 50,10"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="4"/>
+
+    <!-- Center Horn Hub Outer Ring -->
+    <path
+        android:pathData="M 50,36 A 14,14 0 1,1 49.9,36 Z"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="2.5"
+        android:fillColor="#1F2A44"/>
+
+    <!-- Inner Center Shield / V Logo Emblem -->
+    <path
+        android:pathData="M 43,44 L 50,54 L 57,44 Z"
+        android:fillColor="#C6A75E"/>
+
+    <!-- Left Horizontal Spoke -->
+    <path
+        android:pathData="M 36,50 L 11,50"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="3.5"/>
+
+    <!-- Right Horizontal Spoke -->
+    <path
+        android:pathData="M 64,50 L 89,50"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="3.5"/>
+
+    <!-- Bottom Dual Vertical Spokes -->
+    <path
+        android:pathData="M 44,63 L 41,88 M 56,63 L 59,88"
+        android:strokeColor="#C6A75E"
+        android:strokeWidth="2.5"/>
+
+</vector>

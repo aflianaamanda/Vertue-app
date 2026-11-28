@@ -2,22 +2,37 @@ package id.ac.stmi.vertue
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 
 abstract class BaseActivity : AppCompatActivity() {
+
+    /** Empat halaman yang dipindah lewat menu bawah (tanpa animasi geser). */
+    private val tabClassNames = setOf(
+        MainActivity::class.java.name,
+        OrdersActivity::class.java.name,
+        TrackingActivity::class.java.name,
+        ProfileActivity::class.java.name
+    )
+
+    private val isTabScreen: Boolean get() = this::class.java.name in tabClassNames
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.load(applicationContext)
+        if (isTabScreen) disableTransitions()
     }
 
     override fun onPause() {
@@ -30,28 +45,66 @@ abstract class BaseActivity : AppCompatActivity() {
         Repo.expireOverdue()
     }
 
+    // ---------------------------------------------------------------
+    // PERPINDAHAN MENU BAWAH: langsung ganti, tanpa geser
+    // ---------------------------------------------------------------
+
+    @Suppress("DEPRECATION")
+    private fun disableTransitions() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    /** Setiap pindah ke salah satu halaman menu bawah, matikan animasi geser. */
+    override fun startActivity(intent: Intent?) {
+        super.startActivity(intent)
+        if (intent?.component?.className in tabClassNames) disableTransitions()
+    }
+
+    override fun finish() {
+        super.finish()
+        if (isTabScreen) disableTransitions()
+    }
+
     protected fun setupHeader(title: String) {
         findViewById<TextView>(R.id.headerTitle).text = title
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
     }
 
+    /**
+     * Menu bawah buatan sendiri (bukan BottomNavigationView) supaya langsung tampil
+     * dalam kondisi final tanpa animasi ikon, jadi tidak ada efek getar saat pindah halaman.
+     */
     protected fun setupBottomNav(selected: Int) {
-        val nav = findViewById<BottomNavigationView>(R.id.bottomNav)
-        nav.selectedItemId = selected
-        nav.setOnItemSelectedListener { item ->
-            if (item.itemId != selected) {
-                val target = when (item.itemId) {
-                    R.id.nav_home -> MainActivity::class.java
-                    R.id.nav_orders -> OrdersActivity::class.java
-                    R.id.nav_tracking -> TrackingActivity::class.java
-                    else -> ProfileActivity::class.java
+        val nav = findViewById<LinearLayout>(R.id.bottomNav)
+
+        val tabs = listOf(
+            R.id.nav_home to MainActivity::class.java,
+            R.id.nav_orders to OrdersActivity::class.java,
+            R.id.nav_tracking to TrackingActivity::class.java,
+            R.id.nav_profile to ProfileActivity::class.java
+        )
+
+        for ((id, target) in tabs) {
+            val item = nav.findViewById<LinearLayout>(id)
+            val isSelected = id == selected
+            val color = getColor(if (isSelected) R.color.gold else R.color.muted)
+
+            (item.getChildAt(0) as ImageView).setColorFilter(color)
+            (item.getChildAt(1) as TextView).setTextColor(color)
+
+            item.setOnClickListener {
+                if (!isSelected) {
+                    startActivity(
+                        Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    )
+                    if (this !is MainActivity) finish()
                 }
-                startActivity(
-                    Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                )
-                if (this !is MainActivity) finish()
             }
-            true
         }
     }
 
@@ -72,19 +125,49 @@ abstract class BaseActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
+    /**
+     * Turunkan header sebesar tinggi status bar / poni kamera, supaya ikon & tombol
+     * di bagian atas tidak mepet dan tidak tertimpa jam/baterai.
+     */
+    protected fun applyTopInset(header: View) {
+        val base = header.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(header) { v, insets ->
+            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()).top
+            v.setPadding(v.paddingLeft, base + top, v.paddingRight, v.paddingBottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(header)
+    }
+
     protected fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     protected fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
+    /** Pop up "Hubungi workshop" (bottom sheet): pilih Telepon atau WhatsApp. */
     protected fun showHelp() {
-        AlertDialog.Builder(this)
-            .setTitle("Hubungi workshop")
-            .setItems(arrayOf("Telepon", "WhatsApp")) { _, i ->
-                val intent = if (i == 0) Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$WORKSHOP_PHONE"))
-                else Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$WORKSHOP_PHONE?text=Halo%20Vertue"))
-                try { startActivity(intent) } catch (e: ActivityNotFoundException) { toast("Aplikasi tidak tersedia") }
+        val dialog = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.dialog_contact, null)
+        dialog.setContentView(view)
+        // Latar bawaan sheet dibuat transparan supaya sudut membulat dari layout terlihat
+        (view.parent as? View)?.setBackgroundColor(Color.TRANSPARENT)
+
+        fun open(intent: Intent) {
+            dialog.dismiss()
+            try {
+                startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                toast("Aplikasi tidak tersedia")
             }
-            .setNegativeButton("Tutup", null)
-            .show()
+        }
+
+        view.findViewById<View>(R.id.rowCall).setOnClickListener {
+            open(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$WORKSHOP_PHONE")))
+        }
+        view.findViewById<View>(R.id.rowWhatsapp).setOnClickListener {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$WORKSHOP_PHONE?text=Halo%20Vertue")))
+        }
+        view.findViewById<View>(R.id.btnCloseContact).setOnClickListener { dialog.dismiss() }
+
+        dialog.show()
     }
 
     protected fun confirmLogout() {
@@ -93,7 +176,8 @@ abstract class BaseActivity : AppCompatActivity() {
             .setMessage("Yakin ingin keluar dari akun?")
             .setPositiveButton("Keluar") { _, _ ->
                 Session.logout(this)
-                startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                // Setelah keluar akun, langsung ke halaman Welcome
+                startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             }
             .setNegativeButton("Batal", null)
             .show()

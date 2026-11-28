@@ -2,24 +2,37 @@ package id.ac.stmi.vertue
 
 import android.app.DatePickerDialog
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.RadioButton
-import android.widget.RadioGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Calendar
 
 class CreateOrderActivity : BaseActivity() {
-    private lateinit var rg: RadioGroup
+
+    private val rows = mutableListOf<View>()
+    private var selectedIndex = 0
     private var pickedDate = ""
+
+    // Jika halaman dibuka dari pop-up katalog, layanan sudah dipilih sebelumnya.
+    private var presetService: Service? = null
+    private var presetPriceRange: String = ""
+    private var presetIcon: Int = R.drawable.svc_seat_real
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_create_order)
         setupHeader("Buat Pesanan")
+        setupInsets()
 
         val etName = findViewById<EditText>(R.id.etName)
         val etPhone = findViewById<EditText>(R.id.etEmail)
@@ -35,26 +48,15 @@ class CreateOrderActivity : BaseActivity() {
         etAddr.setText(Session.address(this))
         sp.adapter = ArrayAdapter.createFromResource(this, R.array.jam_antar, android.R.layout.simple_spinner_dropdown_item)
 
-        rg = findViewById(R.id.rgService)
-        var firstId = View.NO_ID
-        Repo.services.forEachIndexed { i, s ->
-            val rb = RadioButton(this).apply {
-                id = View.generateViewId()
-                text = "${s.name}\n${s.price.rp()}"
-                tag = s
-                setButtonDrawable(null)
-                setBackgroundResource(R.drawable.bg_option)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                setTextColor(getColor(R.color.ink))
-                textSize = 13f
-            }
-            val lp = RadioGroup.LayoutParams(RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = dp(8)
-            rg.addView(rb, lp)
-            if (i == 0) firstId = rb.id
+        val presetName = intent.getStringExtra("service_name")
+        if (!presetName.isNullOrBlank()) {
+            val basePrice = intent.getLongExtra("service_price_base", 0L)
+            presetPriceRange = intent.getStringExtra("service_price_range").orEmpty()
+            presetIcon = intent.getIntExtra("service_icon", R.drawable.svc_seat_real)
+            if (basePrice > 0L) presetService = Service(presetName, basePrice)
         }
-        rg.setOnCheckedChangeListener { _, _ -> updateSummary() }
-        rg.check(firstId)
+
+        buildServiceCards()
 
         etDate.setOnClickListener {
             val c = Calendar.getInstance()
@@ -90,6 +92,10 @@ class CreateOrderActivity : BaseActivity() {
                     val pickup = findViewById<CheckBox>(R.id.cbPickup).isChecked
                     val note = buildString {
                         append(if (pickup) "Jemput" else "Antar").append(" $pickedDate, ").append(sp.selectedItem)
+                        if (presetService != null) {
+                            append(" · Estimasi katalog: ").append(presetPriceRange)
+                            append(". DP awal dihitung dari batas bawah estimasi; harga final dan sisa tagihan dikonfirmasi setelah inspeksi.")
+                        }
                         val extra = etNote.text.toString().trim()
                         if (extra.isNotEmpty()) append(" · ").append(extra)
                     }
@@ -112,12 +118,98 @@ class CreateOrderActivity : BaseActivity() {
         }
     }
 
-    private fun selected(): Service? =
-        rg.findViewById<RadioButton>(rg.checkedRadioButtonId)?.tag as? Service
+    /** Tampilkan satu layanan jika dipilih dari katalog; selain itu tampilkan pilihan bawaan. */
+    private fun buildServiceCards() {
+        val container = findViewById<LinearLayout>(R.id.serviceList)
+        val sectionTitle = findViewById<TextView>(R.id.tvServiceSectionTitle)
+        val inflater = LayoutInflater.from(this)
+
+        if (presetService != null) {
+            sectionTitle.text = "Layanan Dipilih"
+            val v = inflater.inflate(R.layout.item_service_choice, container, false)
+            v.findViewById<ImageView>(R.id.ivChoiceIcon).setImageResource(presetIcon)
+            v.findViewById<TextView>(R.id.tvChoiceName).text = presetService!!.name
+            v.findViewById<TextView>(R.id.tvChoiceSub).text = "Dipilih dari katalog layanan"
+            v.findViewById<TextView>(R.id.tvChoicePrice).text = presetPriceRange
+            v.findViewById<ImageView>(R.id.ivChoiceCheck).setImageResource(R.drawable.ic_radio_on)
+            v.isClickable = false
+            v.isFocusable = false
+            container.addView(v)
+            rows.add(v)
+            updateSummary()
+            return
+        }
+
+        sectionTitle.text = "Pilih Layanan"
+        Repo.services.forEachIndexed { i, service ->
+            val v = inflater.inflate(R.layout.item_service_choice, container, false)
+
+            // "Lapis Jok Kulit Full (Sedan)" -> judul "Lapis Jok Kulit Full", keterangan "Sedan"
+            val open = service.name.indexOf('(')
+            val close = service.name.lastIndexOf(')')
+            val title = if (open > 0) service.name.substring(0, open).trim() else service.name
+            val sub = if (open > 0 && close > open) service.name.substring(open + 1, close).trim() else "Layanan Vertue"
+
+            v.findViewById<ImageView>(R.id.ivChoiceIcon).setImageResource(
+                if (service.name.contains("Setir", ignoreCase = true)) R.drawable.svc_steering else R.drawable.svc_seat_real
+            )
+            v.findViewById<TextView>(R.id.tvChoiceName).text = title
+            v.findViewById<TextView>(R.id.tvChoiceSub).text = sub
+            v.findViewById<TextView>(R.id.tvChoicePrice).text = service.price.rp()
+            v.setOnClickListener { select(i) }
+
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = dp(10)
+            container.addView(v, lp)
+            rows.add(v)
+        }
+        select(0)
+    }
+
+    private fun select(index: Int) {
+        selectedIndex = index
+        rows.forEachIndexed { i, v ->
+            val on = i == index
+            v.isSelected = on
+            v.findViewById<ImageView>(R.id.ivChoiceCheck)
+                .setImageResource(if (on) R.drawable.ic_radio_on else R.drawable.ic_radio_off)
+        }
+        updateSummary()
+    }
+
+    private fun selected(): Service? = presetService ?: Repo.services.getOrNull(selectedIndex)
 
     private fun updateSummary() {
         val s = selected() ?: return
-        findViewById<TextView>(R.id.tvTotal).text = s.price.rp()
-        findViewById<TextView>(R.id.tvDp).text = (s.price / 2).rp()
+        val dp = s.price / 2
+        findViewById<TextView>(R.id.tvTotal).text =
+            if (presetService != null) presetPriceRange else s.price.rp()
+        findViewById<TextView>(R.id.tvDp).text = dp.rp()
+        findViewById<TextView>(R.id.tvRemain).text =
+            if (presetService != null) "Menunggu harga final" else (s.price - dp).rp()
+    }
+
+    /**
+     * Header terang -> ikon status bar gelap. Jarak atas = status bar, jarak bawah = tombol navigasi.
+     * Saat keyboard muncul, panel ringkasan disembunyikan supaya ruang mengetik lega.
+     */
+    private fun setupInsets() {
+        val root = findViewById<View>(R.id.rootOrder)
+        val header = findViewById<View>(R.id.headerOrder)
+        val sheet = findViewById<View>(R.id.sheetOrder)
+        WindowCompat.getInsetsController(window, header).isAppearanceLightStatusBars = true
+        val headerTop = header.paddingTop
+        val sheetBottom = sheet.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val keyboardOpen = ime.bottom > bars.bottom
+            header.setPadding(header.paddingLeft, headerTop + bars.top, header.paddingRight, header.paddingBottom)
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, if (keyboardOpen) ime.bottom else 0)
+            sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, sheetBottom + (if (keyboardOpen) 0 else bars.bottom))
+            sheet.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 }
