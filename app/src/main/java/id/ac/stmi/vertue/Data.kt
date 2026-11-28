@@ -5,6 +5,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 const val WORKSHOP_PHONE = "6281234567890"
 const val BANK_NAME = "BCA"
@@ -52,7 +54,8 @@ data class Order(
     val pickupAddress: String = "",
     var driver: Driver? = null,
     var dpProof: String? = null,
-    var finalProof: String? = null
+    var finalProof: String? = null,
+    var priceConfirmed: Boolean = false
 ) {
     val dp: Long get() = total / 2
     val dpPaid: Boolean get() = dpStatus == PaymentStatus.CONFIRMED
@@ -139,6 +142,84 @@ object Repo {
     fun nextId() = "ORD-${counter++}"
     fun find(id: String?) = orders.firstOrNull { it.id == id }
 
+    private var loaded = false
+
+    fun load(c: Context) {
+        if (loaded) return
+        loaded = true
+        val raw = c.getSharedPreferences("vertue_orders", Context.MODE_PRIVATE).getString("data", null) ?: return
+        try {
+            val root = JSONObject(raw)
+            val arr = root.getJSONArray("orders")
+            val list = mutableListOf<Order>()
+            for (i in 0 until arr.length()) list.add(orderFromJson(arr.getJSONObject(i)))
+            orders.clear()
+            orders.addAll(list)
+            counter = root.getInt("counter")
+        } catch (e: Exception) {
+        }
+    }
+
+    fun save(c: Context) {
+        val arr = JSONArray()
+        orders.forEach { arr.put(orderToJson(it)) }
+        val root = JSONObject().put("counter", counter).put("orders", arr)
+        c.getSharedPreferences("vertue_orders", Context.MODE_PRIVATE).edit().putString("data", root.toString()).apply()
+    }
+
+    private fun orderToJson(o: Order): JSONObject = JSONObject()
+        .put("id", o.id)
+        .put("title", o.title)
+        .put("total", o.total)
+        .put("created", o.created)
+        .put("dpStatus", o.dpStatus.name)
+        .put("finalStatus", o.finalStatus.name)
+        .put("step", o.step)
+        .put("cancelled", o.cancelled)
+        .put("delivered", o.delivered)
+        .put("estimate", o.estimate)
+        .put("createdAt", o.createdAt)
+        .put("note", o.note)
+        .put("info", JSONArray(o.info))
+        .put("carModel", o.carModel)
+        .put("plate", o.plate)
+        .put("isPickup", o.isPickup)
+        .put("pickupAddress", o.pickupAddress)
+        .put("driver", o.driver?.let { JSONObject().put("name", it.name).put("phone", it.phone).put("plate", it.plate) })
+        .put("dpProof", o.dpProof)
+        .put("finalProof", o.finalProof)
+        .put("priceConfirmed", o.priceConfirmed)
+
+    private fun orderFromJson(j: JSONObject): Order {
+        val infoArr = j.optJSONArray("info")
+        val info = mutableListOf<String>()
+        if (infoArr != null) for (i in 0 until infoArr.length()) info.add(infoArr.getString(i))
+        val d = j.optJSONObject("driver")
+        return Order(
+            id = j.getString("id"),
+            title = j.getString("title"),
+            total = j.getLong("total"),
+            created = j.getString("created"),
+            dpStatus = PaymentStatus.valueOf(j.getString("dpStatus")),
+            finalStatus = PaymentStatus.valueOf(j.getString("finalStatus")),
+            step = j.getInt("step"),
+            cancelled = j.getBoolean("cancelled"),
+            delivered = j.getBoolean("delivered"),
+            estimate = j.getString("estimate"),
+            createdAt = j.getLong("createdAt"),
+            note = j.optString("note", ""),
+            info = info,
+            carModel = j.optString("carModel", ""),
+            plate = j.optString("plate", ""),
+            isPickup = j.optBoolean("isPickup", false),
+            pickupAddress = j.optString("pickupAddress", ""),
+            driver = if (d != null) Driver(d.getString("name"), d.getString("phone"), d.getString("plate")) else null,
+            dpProof = if (j.has("dpProof")) j.getString("dpProof") else null,
+            finalProof = if (j.has("finalProof")) j.getString("finalProof") else null,
+            priceConfirmed = j.optBoolean("priceConfirmed", false)
+        )
+    }
+
     fun active() = orders.firstOrNull {
         it.status in listOf(OrderStatus.IN_PROGRESS, OrderStatus.READY, OrderStatus.VERIFYING_FINAL, OrderStatus.FINAL_REJECTED, OrderStatus.DELIVERING)
     }
@@ -160,6 +241,16 @@ object Repo {
                 if (o.isPickup && o.driver == null) o.driver = drivers.random()
                 o.estimate = daysFromNow(14)
             }
+        }
+    }
+
+    fun submitProof(o: Order, isFinal: Boolean, proof: String) {
+        if (isFinal) {
+            o.finalProof = proof
+            o.finalStatus = PaymentStatus.VERIFYING
+        } else {
+            o.dpProof = proof
+            o.dpStatus = PaymentStatus.VERIFYING
         }
     }
 

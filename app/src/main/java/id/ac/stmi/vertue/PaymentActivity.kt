@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -13,17 +14,24 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 
+private const val MAX_PROOF_BYTES = 2L * 1024 * 1024
+
 class PaymentActivity : BaseActivity() {
     private var proof: Uri? = null
     private lateinit var order: Order
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@registerForActivityResult
-        val mime = contentResolver.getType(uri) ?: ""
-        val size = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        } catch (e: Exception) {
+        }
+        val realMime = bounds.outMimeType ?: ""
+        val validImage = bounds.outWidth > 0 && bounds.outHeight > 0 && (realMime == "image/jpeg" || realMime == "image/png")
         when {
-            mime != "image/jpeg" && mime != "image/png" -> toast("Format harus JPG atau PNG")
-            size > 2 * 1024 * 1024 -> toast("Ukuran foto maksimal 2 MB")
+            !validImage -> toast("Format harus JPG atau PNG dan berkas harus gambar yang valid")
+            measureSize(uri) > MAX_PROOF_BYTES -> toast("Ukuran foto maksimal 2 MB")
             else -> {
                 proof = uri
                 findViewById<ImageView>(R.id.ivPreview).apply { setImageURI(uri); visibility = View.VISIBLE }
@@ -31,6 +39,22 @@ class PaymentActivity : BaseActivity() {
                 findViewById<View>(R.id.ivUploadIcon).visibility = View.GONE
             }
         }
+    }
+
+    private fun measureSize(uri: Uri): Long {
+        var total = 0L
+        val buffer = ByteArray(8192)
+        try {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                while (total <= MAX_PROOF_BYTES) {
+                    val n = stream.read(buffer)
+                    if (n < 0) break
+                    total += n
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return total
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,7 +76,8 @@ class PaymentActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvAmountLbl).text = if (settle) "SISA PELUNASAN" else "TOTAL DP (50%)"
         findViewById<TextView>(R.id.tvAmount).text = o.payAmount.rp()
 
-        val subText = "Pesanan #${o.id} · ${o.title}" + if (!settle) "\nBayar sebelum ${o.dpDeadline}" else ""
+        val priceNote = if (o.priceConfirmed) "Harga final telah dikonfirmasi Vertue." else "Harga bersifat estimasi. Menunggu konfirmasi harga final dari Vertue."
+        val subText = "Pesanan #${o.id} · ${o.title}" + if (!settle) "\nBayar sebelum ${o.dpDeadline}\n$priceNote" else ""
         findViewById<TextView>(R.id.tvAmountSub).text = subText
 
         val tvAcc = findViewById<TextView>(R.id.tvAccount)
@@ -76,18 +101,16 @@ class PaymentActivity : BaseActivity() {
                 toast("Upload bukti transfer terlebih dahulu")
                 return@setOnClickListener
             }
-            simulateAutoVerify()
+            if (!order.dpPaid && !order.priceConfirmed) {
+                toast("Pembayaran belum dapat diproses. Menunggu konfirmasi harga final dari Vertue")
+                return@setOnClickListener
+            }
+            submitProof()
         }
     }
 
-    private fun simulateAutoVerify() {
-        // Simulasi: Langsung Terkonfirmasi (Auto-Verify)
-        if (order.dpPaid) {
-            Repo.confirmPayment(order, true, true)
-        } else {
-            Repo.confirmPayment(order, false, true)
-        }
-
+    private fun submitProof() {
+        Repo.submitProof(order, order.dpPaid, proof?.toString() ?: "")
         showSuccessDialog()
     }
 
@@ -103,12 +126,12 @@ class PaymentActivity : BaseActivity() {
         val title = dialogView.findViewById<TextView>(R.id.tvSuccessTitle)
         val desc = dialogView.findViewById<TextView>(R.id.tvSuccessDesc)
 
-        if (order.dpPaid && order.finalStatus == PaymentStatus.CONFIRMED) {
-            title.text = "Pelunasan Berhasil!"
-            desc.text = "Pembayaran pelunasan Anda telah diverifikasi. Terima kasih telah menggunakan layanan Vertue."
+        if (order.dpPaid) {
+            title.text = "Bukti Pelunasan Terkirim"
+            desc.text = "Bukti pelunasan Anda sedang diverifikasi oleh petugas Vertue. Status pesanan akan diperbarui setelah verifikasi selesai."
         } else {
-            title.text = "DP Berhasil Diverifikasi!"
-            desc.text = "Pembayaran DP Anda telah kami terima. Driver akan segera menghubungi Anda untuk penjemputan mobil."
+            title.text = "Bukti DP Terkirim"
+            desc.text = "Bukti DP Anda sedang diverifikasi oleh petugas Vertue. Pesanan mulai diproses setelah DP terkonfirmasi."
         }
 
         dialogView.findViewById<Button>(R.id.btnSuccessOk).setOnClickListener {

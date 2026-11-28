@@ -129,10 +129,12 @@ class OrdersActivity : BaseActivity() {
             v.findViewById<ImageButton>(R.id.btnMore).setOnClickListener { anchor ->
                 PopupMenu(this@OrdersActivity, anchor).apply {
                     menuInflater.inflate(R.menu.menu_popup_order, menu)
+                    menu.findItem(R.id.pop_cancel).isVisible = o.canCancel
                     setOnMenuItemClickListener {
                         when (it.itemId) {
                             R.id.pop_track -> go(TrackingActivity::class.java, o.id)
                             R.id.pop_invoice -> go(InvoiceActivity::class.java, o.id)
+                            R.id.pop_cancel -> confirmCancel(o) { refresh() }
                             else -> showHelp()
                         }
                         true

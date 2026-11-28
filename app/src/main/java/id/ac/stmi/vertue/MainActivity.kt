@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomnavigation.BottomNavigationView
 
 class MainActivity : BaseActivity() {
     private var ready = false
@@ -35,7 +36,10 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (ready) bind()
+        if (ready) {
+            findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.nav_home
+            bind()
+        }
     }
 
     private fun bind() {
