@@ -12,6 +12,7 @@ class AdminActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Repo.load(applicationContext)
         title = "Panel Workshop (Demo)"
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -21,9 +22,21 @@ class AdminActivity : AppCompatActivity() {
         setContentView(ScrollView(this).apply { addView(box) })
     }
 
+    override fun onPause() {
+        super.onPause()
+        Repo.save(applicationContext)
+    }
+
     override fun onResume() {
         super.onResume()
         render()
+    }
+
+    private fun actionButton(label: String, navy: Boolean, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        setBackgroundResource(if (navy) R.drawable.bg_navy_card else R.drawable.bg_gold_strip)
+        setTextColor(getColor(if (navy) R.color.gold else R.color.ink))
+        setOnClickListener { onClick() }
     }
 
     private fun render() {
@@ -90,6 +103,21 @@ class AdminActivity : AppCompatActivity() {
                     }
                 }
                 card.addView(btn)
+            } else if (o.status == OrderStatus.WAITING_DP && !o.priceConfirmed) {
+                card.addView(actionButton("Konfirmasi Harga Final", true) {
+                    o.priceConfirmed = true
+                    render()
+                })
+            } else if (o.status == OrderStatus.VERIFYING_DP || o.status == OrderStatus.VERIFYING_FINAL) {
+                val isFinal = o.status == OrderStatus.VERIFYING_FINAL
+                card.addView(actionButton(if (isFinal) "Terima Bukti Pelunasan" else "Terima Bukti DP", true) {
+                    Repo.confirmPayment(o, isFinal, true)
+                    render()
+                })
+                card.addView(actionButton("Tolak Bukti", false) {
+                    Repo.confirmPayment(o, isFinal, false)
+                    render()
+                })
             } else {
                 val infoStatus = TextView(this).apply {
                     text = "Tidak ada aksi untuk status ini."

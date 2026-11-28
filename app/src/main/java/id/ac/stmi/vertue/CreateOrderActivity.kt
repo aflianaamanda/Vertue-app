@@ -69,17 +69,19 @@ class CreateOrderActivity : BaseActivity() {
 
         findViewById<View>(R.id.btnNext).setOnClickListener {
             val name = etName.text.toString().trim()
-            val phone = etPhone.text.toString().trim()
+            val phone = etPhone.text.toString().replace(" ", "").replace("-", "")
             val addr = etAddr.text.toString().trim()
             val car = etCar.text.toString().trim()
             val plate = etPlate.text.toString().trim().uppercase()
             val s = selected()
 
             when {
-                name.length < 3 -> { etName.error = "Isi nama lengkap"; etName.requestFocus() }
+                !Regex("^\\p{L}[\\p{L} .'-]{2,49}$").matches(name) -> { etName.error = "Nama 3-50 karakter, hanya huruf, spasi, titik, apostrof, atau strip"; etName.requestFocus() }
                 !Regex("^(\\+62|62|0)8[0-9]{8,12}$").matches(phone) -> { etPhone.error = "Nomor telepon tidak valid"; etPhone.requestFocus() }
                 addr.isEmpty() -> { etAddr.error = "Alamat wajib diisi"; etAddr.requestFocus() }
-                car.length < 3 -> { etCar.error = "Isi merek & tipe mobil"; etCar.requestFocus() }
+                addr.length > 200 || addr.contains('<') || addr.contains('>') -> { etAddr.error = "Alamat maksimal 200 karakter dan tidak boleh memuat < atau >"; etAddr.requestFocus() }
+                car.length < 3 || car.length > 40 || car.contains('<') || car.contains('>') -> { etCar.error = "Merek & tipe mobil 3-40 karakter dan tidak boleh memuat < atau >"; etCar.requestFocus() }
+                etNote.text.length > 200 || etNote.text.contains('<') || etNote.text.contains('>') -> { etNote.error = "Catatan maksimal 200 karakter dan tidak boleh memuat < atau >"; etNote.requestFocus() }
                 !Regex("^[A-Z]{1,2}\\s?\\d{1,4}\\s?[A-Z]{0,3}$").matches(plate) -> { etPlate.error = "Plat tidak valid, contoh: B 1234 XYZ"; etPlate.requestFocus() }
                 s == null -> toast("Pilih layanan terlebih dahulu")
                 pickedDate.isEmpty() -> toast("Pilih tanggal antar mobil")

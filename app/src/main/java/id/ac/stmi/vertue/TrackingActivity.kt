@@ -12,12 +12,20 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 
 class TrackingActivity : BaseActivity() {
+    private var selectedId: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        selectedId = savedInstanceState?.getString("selectedId")
         setContentView(R.layout.activity_tracking)
         setupHeader("Tracking Pesanan")
         setupBottomNav(R.id.nav_tracking)
         findViewById<Button>(R.id.btnContact).setOnClickListener { showHelp() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("selectedId", selectedId)
     }
 
     override fun onResume() {
@@ -25,8 +33,25 @@ class TrackingActivity : BaseActivity() {
         bind()
     }
 
+    private fun showOrderPicker() {
+        val list = Repo.orders.toList()
+        val labels = list.map { "#${it.id} · ${it.title} (${it.statusLabel})" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Pilih pesanan")
+            .setItems(labels) { _, which ->
+                selectedId = list[which].id
+                bind()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
     private fun bind() {
-        val o = Repo.find(intent.getStringExtra("id")) ?: Repo.active() ?: Repo.orders.firstOrNull()
+        val o = Repo.find(selectedId ?: intent.getStringExtra("id")) ?: Repo.active() ?: Repo.orders.firstOrNull()
+        val btnPick = findViewById<Button>(R.id.btnPickOrder)
+        btnPick.visibility = if (Repo.orders.size > 1) View.VISIBLE else View.GONE
+        btnPick.text = if (o != null) "Pesanan #${o.id} · Pilih pesanan lain" else "Pilih pesanan"
+        btnPick.setOnClickListener { showOrderPicker() }
         val content = findViewById<View>(R.id.content)
         val empty = findViewById<View>(R.id.tvEmpty)
 

@@ -3,6 +3,7 @@ package id.ac.stmi.vertue
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
@@ -13,6 +14,16 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 
 abstract class BaseActivity : AppCompatActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Repo.load(applicationContext)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Repo.save(applicationContext)
+    }
 
     override fun onResume() {
         super.onResume()

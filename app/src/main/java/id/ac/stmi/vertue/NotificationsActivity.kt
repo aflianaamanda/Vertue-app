@@ -67,6 +67,7 @@ class NotificationsActivity : BaseActivity() {
             v.findViewById<ImageButton>(R.id.btnNMore).setOnClickListener { a ->
                 PopupMenu(this, a).apply {
                     menuInflater.inflate(R.menu.menu_popup_order, menu)
+                    menu.findItem(R.id.pop_cancel).isVisible = false
                     setOnMenuItemClickListener {
                         when (it.itemId) {
                             R.id.pop_track -> go(TrackingActivity::class.java, n.orderId)
