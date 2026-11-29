@@ -92,8 +92,13 @@ class LoginActivity : BaseActivity() {
                 return@setOnClickListener
             }
 
-            // Successful Login -> MainActivity
-            Session.login(this, email)
+            // BUG-01: kredensial wajib cocok dengan akun yang terdaftar
+            if (!Session.authenticate(this, email, password)) {
+                toast("Email atau kata sandi salah, atau akun belum terdaftar")
+                etPassword.requestFocus()
+                return@setOnClickListener
+            }
+
             toast("Selamat datang kembali!")
             startActivity(Intent(this, MainActivity::class.java))
             finish()

@@ -35,6 +35,9 @@ class ServicesActivity : BaseActivity() {
         setContentView(R.layout.activity_services)
         setupHeader("Semua Layanan")
 
+        // BUG-08: kategori terpilih dipulihkan setelah layar diputar
+        selected = savedInstanceState?.getString("selectedCategory") ?: "Semua"
+
         val header = findViewById<View>(R.id.headerRoot)
         applyTopInset(header)
         // Header navy -> ikon status bar putih
@@ -60,6 +63,7 @@ class ServicesActivity : BaseActivity() {
                 tag = cat
                 isClickable = true
                 isFocusable = true
+                isSaveEnabled = false // state dipulihkan manual lewat "selectedCategory"
                 setButtonDrawable(null)
                 setBackgroundResource(R.drawable.bg_chip)
                 setTextColor(getColorStateList(R.color.chip_text))
@@ -83,6 +87,11 @@ class ServicesActivity : BaseActivity() {
         render()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("selectedCategory", selected)
+    }
+
     /** Pindah ke tab kategori tertentu (dipakai tulisan "Lihat semua"). */
     private fun selectCategory(cat: String) {
         for (i in 0 until group.childCount) {
@@ -94,7 +103,7 @@ class ServicesActivity : BaseActivity() {
         }
     }
 
-    private fun isConsult(item: CatalogItem) = item.price.contains("Konsultasi", ignoreCase = true)
+    private fun isConsult(item: CatalogItem) = item.isConsult
 
     private fun render() {
         list.removeAllViews()
@@ -198,17 +207,6 @@ class ServicesActivity : BaseActivity() {
         return tile
     }
 
-    /** Ambil angka terendah dari rentang harga sebagai dasar DP estimasi. */
-    private fun extractBasePrice(price: String): Long {
-        val amount = Regex("""(\d+)""").find(price)?.value?.toLongOrNull() ?: 0L
-        if (amount == 0L) return 0L
-        return when {
-            price.contains("jt", ignoreCase = true) -> amount * 1_000_000L
-            price.contains("rb", ignoreCase = true) -> amount * 1_000L
-            else -> amount
-        }
-    }
-
     /** Pop up detail layanan: range harga + keterangan singkat. */
     private fun showDetail(item: CatalogItem) {
         val dialog = BottomSheetDialog(this)
@@ -239,11 +237,9 @@ class ServicesActivity : BaseActivity() {
             primary.text = "Buat Pesanan"
             primary.setOnClickListener {
                 dialog.dismiss()
+                // Form pesanan mengambil data lengkap layanan langsung dari Catalog lewat nama
                 val intent = android.content.Intent(this, CreateOrderActivity::class.java).apply {
                     putExtra("service_name", item.name)
-                    putExtra("service_price_range", item.price)
-                    putExtra("service_price_base", extractBasePrice(item.price))
-                    putExtra("service_icon", item.icon)
                 }
                 startActivity(intent)
             }

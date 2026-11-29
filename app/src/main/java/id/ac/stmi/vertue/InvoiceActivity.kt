@@ -39,10 +39,10 @@ class InvoiceActivity : BaseActivity() {
         v.setTextColor(getColor(col))
     }
 
-    /** Tombol rating: hanya tampil kalau pesanan sudah lunas. */
-    private fun bindRating(o: Order, lunas: Boolean) {
+    /** Tombol rating: hanya tampil setelah pesanan berstatus "Selesai" (mobil sudah diterima). */
+    private fun bindRating(o: Order) {
         val btn = findViewById<Button>(R.id.btnRating)
-        btn.visibility = if (lunas && o.status != OrderStatus.CANCELLED) View.VISIBLE else View.GONE
+        btn.visibility = if (o.status == OrderStatus.COMPLETED) View.VISIBLE else View.GONE
 
         val sudahRating = getSharedPreferences("RatingPrefs", MODE_PRIVATE).contains("rating_${o.id}")
         btn.text = if (sudahRating) "Lihat Rating & Ulasan" else "Beri Rating & Ulasan"
@@ -52,10 +52,11 @@ class InvoiceActivity : BaseActivity() {
     private fun bind() {
         val o = Repo.find(intent.getStringExtra("id")) ?: run { finish(); return }
 
-        findViewById<TextView>(R.id.tvInvId).text = "#${o.id}"
+        // BUG-12: tampilkan nomor invoice resmi (INV-DP-xxxx / INV-LN-xxxx), bukan ID pesanan
+        findViewById<TextView>(R.id.tvInvId).text = o.currentInvoiceNo
         findViewById<TextView>(R.id.tvInvChip).text = o.title
 
-        findViewById<TextView>(R.id.tvInfo1).text = when (o.status) {
+        val infoText = when (o.status) {
             OrderStatus.WAITING_DP, OrderStatus.DP_REJECTED ->
                 "•  Bayar DP 50% sebelum ${o.dpDeadline} agar pesanan langsung diproses."
             OrderStatus.COMPLETED, OrderStatus.DELIVERING ->
@@ -63,19 +64,26 @@ class InvoiceActivity : BaseActivity() {
             else ->
                 "•  Pelunasan dibuka setelah pengerjaan selesai dan mobil siap."
         }
+        findViewById<TextView>(R.id.tvInfo1).text =
+            if (o.isEstimate) infoText + "\n•  Nominal di bawah masih estimasi awal (${o.estimateRange}). Harga final dikonfirmasi workshop setelah inspeksi."
+            else infoText
+
+        // BUG-11: selama harga final belum dikonfirmasi, beri label estimasi pada semua nominal
+        val est = if (o.isEstimate) " (Estimasi Awal)" else ""
 
         findViewById<TextView>(R.id.tvDue).text = if (o.estimate == "menyusul") "-" else o.estimate
         findViewById<TextView>(R.id.tvItem).text = "${o.title} x1"
-        findViewById<TextView>(R.id.tvItemPrice).text = o.total.rp()
-        findViewById<TextView>(R.id.tvTotal).text = o.total.rp()
-        findViewById<TextView>(R.id.tvDpSub).text = "${o.created} · ${o.dp.rp()}"
+        findViewById<TextView>(R.id.tvItemPrice).text = o.total.rp() + est
+        findViewById<TextView>(R.id.tvTotal).text = o.total.rp() + est
+        findViewById<TextView>(R.id.tvDpSub).text = "${o.created} · ${o.dp.rp()}$est"
         chipFor(findViewById(R.id.chipDp), o.dpStatus)
 
-        findViewById<TextView>(R.id.tvPaySub).text = "Saat pengerjaan selesai · ${(o.total - o.dp).rp()}"
+        findViewById<TextView>(R.id.tvPaySub).text = "Saat pengerjaan selesai · ${(o.total - o.dp).rp()}$est"
         chipFor(findViewById(R.id.chipPay), o.finalStatus)
 
-        findViewById<TextView>(R.id.tvRemain).text = o.remaining.rp()
-        findViewById<TextView>(R.id.tvSpelled).text = "Terbilang (total): ${terbilangRupiah(o.total)}."
+        findViewById<TextView>(R.id.tvRemain).text = o.remaining.rp() + est
+        findViewById<TextView>(R.id.tvSpelled).text =
+            "Terbilang (total${if (o.isEstimate) ", estimasi awal" else ""}): ${terbilangRupiah(o.total)}."
 
         val pay = findViewById<Button>(R.id.btnPay)
         val (label, enabled) = when (o.status) {
@@ -92,11 +100,12 @@ class InvoiceActivity : BaseActivity() {
         pay.isEnabled = enabled
         pay.setOnClickListener { go(PaymentActivity::class.java, o.id) }
 
-        bindRating(o, o.paidFull)
+        bindRating(o)
 
         findViewById<Button>(R.id.btnDownload).setOnClickListener {
-            val text = "INVOICE #${o.id} — Vertue Interior Mobil\n${o.title} x1\nTotal: ${o.total.rp()}\n" +
-                    "DP 50%: ${if (o.dpPaid) "Lunas" else "Belum"}\nSisa tagihan: ${o.remaining.rp()}"
+            val est = if (o.isEstimate) " (Estimasi Awal)" else ""
+            val text = "INVOICE ${o.currentInvoiceNo} — Vertue Interior Mobil\nPesanan #${o.id}\n${o.title} x1\nTotal: ${o.total.rp()}$est\n" +
+                    "DP 50%: ${if (o.dpPaid) "Lunas" else "Belum"}\nSisa tagihan: ${o.remaining.rp()}$est"
             startActivity(
                 Intent.createChooser(
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),

@@ -11,7 +11,7 @@ class WelcomeActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Sudah login -> langsung ke Beranda (tanpa menampilkan Welcome)
+        // Pelanggan sudah login -> langsung ke Beranda
         if (Session.isLoggedIn(this)) {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -21,21 +21,28 @@ class WelcomeActivity : BaseActivity() {
             return
         }
 
-        // Belum login -> tampilkan Welcome (status bar transparan & edge-to-edge)
+        // Petugas sudah login -> langsung ke halaman sesuai role (driver / montir)
+        StaffSession.current(this)?.let { staff ->
+            startActivity(
+                Intent(this, StaffSession.homeFor(staff))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            )
+            finish()
+            return
+        }
+
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
 
         setContentView(R.layout.activity_welcome)
 
-        // Masuk sebagai Pelanggan -> langsung ke halaman Login
-        // (di Login sudah ada tombol untuk daftar akun baru)
         findViewById<View>(R.id.btnCustomer).setOnClickListener {
             startActivity(Intent(this, LoginActivity::class.java))
         }
 
-        // Masuk sebagai Driver -> halaman driver belum dibuat, nanti diarahkan ke sini
-        findViewById<View>(R.id.btnDriver).setOnClickListener {
-            toast("Halaman Driver segera hadir")
+        // Masuk sebagai Petugas -> login pakai ID petugas
+        findViewById<View>(R.id.btnStaff).setOnClickListener {
+            startActivity(Intent(this, StaffLoginActivity::class.java))
         }
     }
 }

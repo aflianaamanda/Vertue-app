@@ -90,17 +90,20 @@ class ActivitySetting : BaseActivity() {
         val address = etAddress.text.toString().trim()
 
         when {
-            name.length < 3 -> fail(etName, "Nama minimal 3 karakter")
+            !isValidName(name) -> fail(etName, NAME_RULE_MSG) // BUG-04: aturan sama dengan Registrasi & Buat Pesanan
             !Patterns.EMAIL_ADDRESS.matcher(email).matches() -> fail(etEmail, "Format email tidak valid, contoh: user@gmail.com")
             !isValidPhone(phone) -> fail(etPhone, "Nomor HP tidak valid, contoh: 081234567890")
             address.isEmpty() -> fail(etAddress, "Alamat wajib diisi")
             else -> {
                 // Disimpan ke Session; Beranda, Profil, dan form Pesanan membaca ulang
                 // data ini saat tampil, jadi perubahan langsung terlihat di seluruh aplikasi.
-                Session.saveProfile(this, name, email, phone, address)
-                toast("Perubahan disimpan")
-                setResult(RESULT_OK)
-                finish()
+                if (!Session.saveProfile(this, name, email, phone, address)) {
+                    fail(etEmail, "Email sudah dipakai akun lain")
+                } else {
+                    toast("Perubahan disimpan")
+                    setResult(RESULT_OK)
+                    finish()
+                }
             }
         }
     }

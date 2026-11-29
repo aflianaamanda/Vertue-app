@@ -15,7 +15,21 @@ data class CatalogItem(
     @DrawableRes val icon: Int,
     val desc: String,
     val price: String
-)
+) {
+    /** Layanan yang harganya dikonsultasikan dulu dengan workshop. */
+    val isConsult: Boolean get() = price.contains("Konsultasi", ignoreCase = true)
+
+    /** Angka terendah dari rentang harga katalog, dipakai sebagai dasar DP estimasi. 0 = konsultasi. */
+    val basePrice: Long
+        get() {
+            val amount = Regex("""(\d+)""").find(price)?.value?.toLongOrNull() ?: return 0L
+            return when {
+                price.contains("jt", ignoreCase = true) -> amount * 1_000_000L
+                price.contains("rb", ignoreCase = true) -> amount * 1_000L
+                else -> amount
+            }
+        }
+}
 
 object Catalog {
     val categories = listOf("Semua", "Jok", "Panel & Setir", "Plafon & Karpet", "Fitur & Custom", "Restorasi")

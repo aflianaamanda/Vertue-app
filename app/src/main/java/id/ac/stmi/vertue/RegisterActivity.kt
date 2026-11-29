@@ -82,6 +82,13 @@ class RegisterActivity : BaseActivity() {
                 return@setOnClickListener
             }
 
+            // BUG-04: aturan nama sama dengan Buat Pesanan & Pengaturan Akun
+            if (!isValidName(fullName)) {
+                toast(NAME_RULE_MSG)
+                etFullName.requestFocus()
+                return@setOnClickListener
+            }
+
             if (email.isEmpty()) {
                 toast("Please enter your email")
                 etEmail.requestFocus()
@@ -111,8 +118,13 @@ class RegisterActivity : BaseActivity() {
                 return@setOnClickListener
             }
 
-            // Successful Registration
-            Session.login(this, email)
+            // BUG-02: nama + email + kata sandi disimpan sebagai akun terdaftar
+            if (!Session.register(this, fullName, email, password)) {
+                toast("This email is already registered. Please sign in.")
+                etEmail.requestFocus()
+                return@setOnClickListener
+            }
+
             toast("Registration successful! Welcome to Vertue.")
             startActivity(Intent(this, MainActivity::class.java))
             finish()

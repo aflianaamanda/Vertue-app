@@ -2,9 +2,12 @@ package id.ac.stmi.vertue
 
 import android.os.Bundle
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 class AdminActivity : AppCompatActivity() {
@@ -13,6 +16,14 @@ class AdminActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.load(applicationContext)
+
+        // BUG-17: hanya akun ber-role admin yang boleh membuka panel ini
+        if (!Session.isLoggedIn(this) || !Session.isAdmin(this)) {
+            Toast.makeText(this, "Akses ditolak: hanya untuk admin workshop", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
         title = "Panel Workshop (Demo)"
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -29,7 +40,7 @@ class AdminActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        render()
+        if (::box.isInitialized) render()
     }
 
     private fun actionButton(label: String, navy: Boolean, onClick: () -> Unit): Button = Button(this).apply {
@@ -37,6 +48,39 @@ class AdminActivity : AppCompatActivity() {
         setBackgroundResource(if (navy) R.drawable.bg_navy_card else R.drawable.bg_gold_strip)
         setTextColor(getColor(if (navy) R.color.gold else R.color.ink))
         setOnClickListener { onClick() }
+    }
+
+    /** BUG-18: admin wajib mengisi alasan sebelum bukti transfer ditolak. */
+    private fun askRejectReason(o: Order, isFinal: Boolean) {
+        val input = EditText(this).apply {
+            hint = "Contoh: nominal tidak sesuai / gambar buram"
+            setSingleLine(false)
+            minLines = 2
+            maxLines = 4
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Alasan penolakan bukti")
+            .setMessage("Pelanggan akan melihat alasan ini saat mengunggah ulang bukti.")
+            .setView(input)
+            .setPositiveButton("Tolak Bukti", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.setOnShowListener {
+            // Tombol di-override supaya dialog tidak tertutup saat alasan masih kosong
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val reason = input.text.toString().trim()
+                if (reason.length < 5) {
+                    input.error = "Alasan wajib diisi (minimal 5 karakter)"
+                    return@setOnClickListener
+                }
+                Repo.confirmPayment(o, isFinal, false, reason) // tersimpan langsung
+                dialog.dismiss()
+                render()
+            }
+        }
+        dialog.show()
     }
 
     private fun render() {
@@ -78,7 +122,10 @@ class AdminActivity : AppCompatActivity() {
             }
             card.addView(info)
 
+            var hasAction = false
+
             if (o.status == OrderStatus.IN_PROGRESS || o.status == OrderStatus.READY) {
+                hasAction = true
                 val btn = Button(this).apply {
                     text = if (o.step < 8) "Majukan Tahap → ${Repo.steps[o.step]}" else "Selesai Pengerjaan"
                     setBackgroundResource(R.drawable.bg_navy_card)
@@ -86,39 +133,40 @@ class AdminActivity : AppCompatActivity() {
                     isEnabled = o.step < 8
                     setOnClickListener {
                         if (o.step < 8) {
-                            Repo.advance(o)
+                            Repo.advance(o) // tersimpan langsung, tidak menunggu onPause (BUG-18)
                             render()
                         }
                     }
                 }
                 card.addView(btn)
             } else if (o.status == OrderStatus.DELIVERING) {
-                val btn = Button(this).apply {
-                    text = "Konfirmasi Mobil Sudah Diantar"
-                    setBackgroundResource(R.drawable.bg_gold_strip)
-                    setTextColor(getColor(R.color.ink))
-                    setOnClickListener {
-                        o.delivered = true
-                        render()
-                    }
-                }
-                card.addView(btn)
-            } else if (o.status == OrderStatus.WAITING_DP && !o.priceConfirmed) {
-                card.addView(actionButton("Konfirmasi Harga Final", true) {
-                    o.priceConfirmed = true
+                hasAction = true
+                card.addView(actionButton("Konfirmasi Mobil Sudah Diantar", false) {
+                    Repo.markDelivered(o) // tersimpan langsung (BUG-18)
                     render()
                 })
             } else if (o.status == OrderStatus.VERIFYING_DP || o.status == OrderStatus.VERIFYING_FINAL) {
+                hasAction = true
                 val isFinal = o.status == OrderStatus.VERIFYING_FINAL
                 card.addView(actionButton(if (isFinal) "Terima Bukti Pelunasan" else "Terima Bukti DP", true) {
                     Repo.confirmPayment(o, isFinal, true)
                     render()
                 })
                 card.addView(actionButton("Tolak Bukti", false) {
-                    Repo.confirmPayment(o, isFinal, false)
+                    askRejectReason(o, isFinal)
+                })
+            }
+
+            // Harga estimasi katalog: admin bisa mengonfirmasi harga final kapan saja sebelum pesanan selesai
+            if (o.isEstimate && o.status != OrderStatus.CANCELLED && o.status != OrderStatus.COMPLETED) {
+                hasAction = true
+                card.addView(actionButton("Konfirmasi Harga Final", true) {
+                    Repo.confirmPrice(o) // tersimpan langsung
                     render()
                 })
-            } else {
+            }
+
+            if (!hasAction) {
                 val infoStatus = TextView(this).apply {
                     text = "Tidak ada aksi untuk status ini."
                     textSize = 12f

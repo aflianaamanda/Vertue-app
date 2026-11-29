@@ -68,33 +68,36 @@
             android:textColor="@color/label_gray"
             android:textSize="11sp" />
 
-        <!-- Foto progres: hanya tampil di tahap yang sedang berjalan -->
+        <!-- Foto di tahap ini: kondisi mobil dari driver (tahap 2) atau foto proses dari montir (tahap 3-7) -->
         <LinearLayout
-            android:id="@+id/photos"
+            android:id="@+id/driverPhotosWrap"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:visibility="gone">
 
             <TextView
-                android:layout_width="84dp"
-                android:layout_height="64dp"
-                android:background="@drawable/bg_photo"
-                android:gravity="center"
-                android:text="Foto pola"
+                android:id="@+id/tvPhotosLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Foto kondisi mobil saat dijemput"
                 android:textColor="@color/label_gray"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
 
-            <TextView
-                android:layout_width="84dp"
-                android:layout_height="64dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_photo"
-                android:gravity="center"
-                android:text="Foto jahitan"
-                android:textColor="@color/label_gray"
-                android:textSize="10sp" />
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/driverPhotos"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
         </LinearLayout>
     </LinearLayout>
 

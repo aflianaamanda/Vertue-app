@@ -39,23 +39,20 @@ class NotificationsActivity : BaseActivity() {
         render()
     }
 
-    private fun build(): List<Notif> = Repo.orders.map { o ->
-        val st = o.status
-        val key = NotifStore.keyOf(o)
-        val (title, body, icon) = when (st) {
-            OrderStatus.WAITING_DP -> Triple("Menunggu pembayaran DP", "Bayar DP ${o.dp.rp()} sebelum ${o.dpDeadline} agar #${o.id} diproses.", R.drawable.ic_notif_wallet)
-            OrderStatus.VERIFYING_DP -> Triple("DP sedang diverifikasi", "Bukti transfer #${o.id} sedang dicek petugas.", R.drawable.ic_notif_clock)
-            OrderStatus.DP_REJECTED -> Triple("Bukti DP ditolak", "Unggah ulang bukti transfer untuk #${o.id}.", R.drawable.ic_notif_alert)
-            OrderStatus.IN_PROGRESS -> Triple("Tahap: ${Repo.steps[o.step - 1]}", "Pesanan #${o.id} tahap ${o.step} dari 8.", R.drawable.ic_notif_build)
-            OrderStatus.READY -> Triple("Mobil kamu siap diambil", "Pesanan #${o.id} lolos QC. Lunasi ${o.remaining.rp()}.", R.drawable.ic_notif_check)
-            OrderStatus.VERIFYING_FINAL -> Triple("Pelunasan diverifikasi", "Bukti pelunasan #${o.id} sedang dicek.", R.drawable.ic_notif_clock)
-            OrderStatus.FINAL_REJECTED -> Triple("Bukti pelunasan ditolak", "Unggah ulang bukti untuk #${o.id}.", R.drawable.ic_notif_alert)
-            OrderStatus.DELIVERING -> Triple("Mobil sedang diantar", "Driver mengantar mobil #${o.id} ke alamat Anda.", R.drawable.ic_notif_truck)
-            OrderStatus.COMPLETED -> Triple("Pesanan selesai", "Pesanan #${o.id} selesai. Terima kasih!", R.drawable.ic_notif_check)
-            OrderStatus.CANCELLED -> Triple("Pesanan dibatalkan", "Pesanan #${o.id} dibatalkan.", R.drawable.ic_notif_cancel)
-        }
-        Notif(key, title, body, NotifStore.firstSeen(this, key), o.id, st, icon, NotifStore.isUnread(this, o))
-    }.sortedByDescending { it.time }
+    private fun iconFor(st: OrderStatus): Int = when (st) {
+        OrderStatus.WAITING_DP -> R.drawable.ic_notif_wallet
+        OrderStatus.VERIFYING_DP, OrderStatus.VERIFYING_FINAL -> R.drawable.ic_notif_clock
+        OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED -> R.drawable.ic_notif_alert
+        OrderStatus.IN_PROGRESS -> R.drawable.ic_notif_build
+        OrderStatus.READY, OrderStatus.COMPLETED -> R.drawable.ic_notif_check
+        OrderStatus.DELIVERING -> R.drawable.ic_notif_truck
+        OrderStatus.CANCELLED -> R.drawable.ic_notif_cancel
+    }
+
+    /** BUG-19: satu notifikasi per peristiwa perubahan status (riwayat lengkap, bukan hanya status terakhir). */
+    private fun build(): List<Notif> = NotifStore.events(this).map { e ->
+        Notif(e.id, e.title, e.body, e.time, e.orderId, e.status, iconFor(e.status), NotifStore.isUnread(this, e))
+    }
 
     private fun render() {
         val items = build()

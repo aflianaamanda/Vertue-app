@@ -2,171 +2,320 @@ package id.ac.stmi.vertue
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.drawable.BitmapDrawable
+import android.location.Location
 import android.util.AttributeSet
-import android.view.View
+import android.view.MotionEvent
 import android.view.animation.LinearInterpolator
-import kotlin.math.hypot
+import android.widget.FrameLayout
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import java.io.File
 
 /**
- * Peta sederhana (tanpa Google Maps SDK): blok kota, jalan, garis rute, pin tujuan,
- * dan kendaraan yang bergerak pelan di sepanjang rute.
+ * Peta OpenStreetMap sungguhan (tanpa API key).
+ * - Marker driver bergerak halus mengikuti posisi GPS terbaru
+ * - Marker tujuan + garis antara driver dan tujuan
+ * - [arrived] = true bila driver sudah dalam radius Geo.ARRIVE_RADIUS_M dari tujuan
+ *
+ * Di HP driver, peta otomatis mengikuti GPS sendiri lewat [LocationBus].
+ * Di HP pelanggan, panggil [setDriver] dengan posisi dari Firebase.
  */
 class RouteMapView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
-) : View(context, attrs) {
+) : FrameLayout(context, attrs) {
 
-    /** true = tampilkan rute + kendaraan. false = hanya pin workshop di tengah. */
+    /** true = tampilkan driver + tujuan. false = hanya pin workshop di tengah peta. */
     var showRoute: Boolean = true
-        set(value) { field = value; invalidate() }
+        set(value) {
+            if (field == value) return
+            field = value
+            fitted = false
+            refresh()
+        }
 
-    var baseProgress: Float = 0.3f
+    /** Dipertahankan agar kode lama tetap jalan (tujuan sekarang diatur lewat [setDestination]). */
+    @Suppress("unused")
+    var reversed: Boolean = false
+
+    /** Ikuti GPS HP ini sendiri (dipakai di sisi driver). */
+    var listenLocal: Boolean = true
+
+    var arrived: Boolean = false
+        private set
+
+    var onArrivedChanged: ((Boolean) -> Unit)? = null
 
     private val dn = resources.displayMetrics.density
     private val navy = 0xFF1F2A44.toInt()
     private val gold = 0xFFC6A75E.toInt()
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
+    init {
+        // Konfigurasi osmdroid harus selesai SEBELUM MapView dibuat
+        Configuration.getInstance().apply {
+            load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            userAgentValue = context.packageName
+            osmdroidBasePath = File(context.cacheDir, "osmdroid")
+            osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
+        }
     }
 
-    // Garis tepi blok (pecahan lebar/tinggi). Celah antar blok = jalan.
-    private val xs = floatArrayOf(0f, 0.15f, 0.38f, 0.55f, 0.78f, 1f)
-    private val ys = floatArrayOf(0f, 0.30f, 0.46f, 0.62f, 0.78f, 1f)
+    private val map = MapView(context).apply {
+        setTileSource(TileSourceFactory.MAPNIK)
+        setMultiTouchControls(true)
+        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+        isTilesScaledToDpi = true
+        minZoomLevel = 4.0
+        maxZoomLevel = 19.0
+        controller.setZoom(15.0)
+        controller.setCenter(GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG))
+    }
 
-    // Rute: titik-titik yang jatuh tepat di tengah jalan
-    private val routeFrac = arrayOf(
-        floatArrayOf(0.15f, 0.30f),
-        floatArrayOf(0.38f, 0.30f),
-        floatArrayOf(0.38f, 0.62f),
-        floatArrayOf(0.55f, 0.62f),
-        floatArrayOf(0.55f, 0.78f)
-    )
-    private var px = FloatArray(0)
-    private var py = FloatArray(0)
-    private var cum = FloatArray(0)
-    private var total = 1f
-    private var progress = 0.3f
-    private var anim: ValueAnimator? = null
+    private val line = Polyline().apply {
+        outlinePaint.color = navy
+        outlinePaint.strokeWidth = 5 * dn
+        isEnabled = false
+    }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        px = FloatArray(routeFrac.size) { routeFrac[it][0] * w }
-        py = FloatArray(routeFrac.size) { routeFrac[it][1] * h }
-        cum = FloatArray(routeFrac.size)
-        for (i in 1 until routeFrac.size) {
-            cum[i] = cum[i - 1] + hypot(px[i] - px[i - 1], py[i] - py[i - 1])
+    private val destMarker = Marker(map).apply {
+        setIcon(BitmapDrawable(resources, pinBitmap()))
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        setInfoWindow(null)
+        isEnabled = false
+    }
+
+    private val driverMarker = Marker(map).apply {
+        setIcon(BitmapDrawable(resources, vehicleBitmap()))
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        setInfoWindow(null)
+        isEnabled = false
+    }
+
+    private var hasDriver = false
+    private var hasDest = false
+    private var driverPos = GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG)
+    private var destPos = GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG)
+    private var moveAnim: ValueAnimator? = null
+    private var fitted = false
+    private var touched = false
+
+    private val localListener: (Location) -> Unit = { setDriver(it.latitude, it.longitude) }
+
+    init {
+        map.overlays.add(line)
+        map.overlays.add(destMarker)
+        map.overlays.add(driverMarker)
+        map.overlays.add(CopyrightOverlay(context)) // atribusi OpenStreetMap (wajib)
+        addView(map, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        refresh()
+    }
+
+    // ------------------------------------------------------------------
+    // API
+    // ------------------------------------------------------------------
+
+    /** Posisi terbaru driver. Marker berpindah dengan animasi halus. */
+    fun setDriver(lat: Double, lng: Double) {
+        val to = GeoPoint(lat, lng)
+        if (!hasDriver) {
+            hasDriver = true
+            driverPos = to
+            driverMarker.setPosition(to)
+            fitted = false
+            checkArrival()
+            refresh()
+            return
         }
-        total = cum.last().coerceAtLeast(1f)
+        moveAnim?.cancel()
+        val from = driverPos
+        moveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1500
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                driverPos = GeoPoint(
+                    from.latitude + (lat - from.latitude) * f,
+                    from.longitude + (lng - from.longitude) * f
+                )
+                driverMarker.setPosition(driverPos)
+                updateLine()
+                map.invalidate()
+            }
+            start()
+        }
+        checkArrival(to)
+        keepInView(to)
+    }
+
+    fun setDestination(lat: Double, lng: Double) {
+        if (hasDest && destPos.latitude == lat && destPos.longitude == lng) return
+        destPos = GeoPoint(lat, lng)
+        hasDest = true
+        fitted = false
+        checkArrival()
+        refresh()
+    }
+
+    fun clearDestination() {
+        if (!hasDest) return
+        hasDest = false
+        checkArrival()
+        refresh()
+    }
+
+    // ------------------------------------------------------------------
+    // Internal
+    // ------------------------------------------------------------------
+
+    private fun setArrived(v: Boolean) {
+        if (arrived == v) return
+        arrived = v
+        onArrivedChanged?.invoke(v)
+    }
+
+    private fun checkArrival(target: GeoPoint = driverPos) {
+        if (!hasDriver || !hasDest) {
+            setArrived(false)
+            return
+        }
+        val d = Geo.distance(target.latitude, target.longitude, destPos.latitude, destPos.longitude)
+        setArrived(d <= Geo.ARRIVE_RADIUS_M)
+    }
+
+    private fun updateLine() {
+        if (hasDriver && hasDest) line.setPoints(listOf(driverPos, destPos))
+    }
+
+    private fun refresh() {
+        if (!showRoute) {
+            driverMarker.isEnabled = false
+            line.isEnabled = false
+            destMarker.isEnabled = true
+            destMarker.setPosition(GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG))
+            map.controller.setZoom(16.0)
+            map.controller.setCenter(GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG))
+            map.invalidate()
+            return
+        }
+        driverMarker.isEnabled = hasDriver
+        destMarker.isEnabled = hasDest
+        destMarker.setPosition(destPos)
+        line.isEnabled = hasDriver && hasDest
+        updateLine()
+        if (!fitted && (hasDriver || hasDest)) fit()
+        map.invalidate()
+    }
+
+    private fun fit() {
+        if (map.isLayoutOccurred()) doFit()
+        else map.addOnFirstLayoutListener { _, _, _, _, _ -> doFit() }
+    }
+
+    private fun doFit() {
+        val pts = mutableListOf<GeoPoint>()
+        if (hasDriver) pts.add(driverPos)
+        if (hasDest) pts.add(destPos)
+        when {
+            pts.isEmpty() -> return
+            pts.size == 1 -> {
+                map.controller.setZoom(16.0)
+                map.controller.setCenter(pts[0])
+            }
+            else -> {
+                val box = BoundingBox.fromGeoPoints(pts)
+                if (box.latitudeSpan < 0.00005 && box.longitudeSpan < 0.00005) {
+                    map.controller.setZoom(17.0)
+                    map.controller.setCenter(pts[0])
+                } else {
+                    map.zoomToBoundingBox(box, false, (56 * dn).toInt())
+                }
+            }
+        }
+        fitted = true
+    }
+
+    /** Kalau driver keluar dari area yang terlihat, zoom ulang. Tidak mengganggu bila pengguna sedang menggeser peta. */
+    private fun keepInView(p: GeoPoint) {
+        if (touched || !map.isLayoutOccurred()) return
+        if (!map.boundingBox.contains(p.latitude, p.longitude)) {
+            fitted = false
+            doFit()
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+                parent?.requestDisallowInterceptTouchEvent(true) // supaya ScrollView tidak merebut gesture geser peta
+            MotionEvent.ACTION_MOVE -> touched = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 22_000
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                progress = baseProgress + (0.92f - baseProgress) * (it.animatedValue as Float)
-                if (showRoute) invalidate()
-            }
-            start()
-        }
+        map.onResume()
+        if (listenLocal) LocationBus.add(localListener)
     }
 
     override fun onDetachedFromWindow() {
-        anim?.cancel()
-        anim = null
+        LocationBus.remove(localListener)
+        moveAnim?.cancel()
+        map.onPause()
         super.onDetachedFromWindow()
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
+    // ------------------------------------------------------------------
+    // Ikon marker (digambar kode, tanpa file drawable)
+    // ------------------------------------------------------------------
 
-        // Latar putih = jalan
-        canvas.drawColor(0xFFFFFFFF.toInt())
-
-        // Blok kota
-        val gap = 7 * dn
-        for (i in 0 until xs.size - 1) for (j in 0 until ys.size - 1) {
-            fill.color = when {
-                i == 3 && j == 0 -> 0xFFD6E5D2.toInt()           // taman
-                (i + j) % 2 == 0 -> 0xFFE3E8EF.toInt()
-                else -> 0xFFE9EDF3.toInt()
-            }
-            canvas.drawRoundRect(
-                xs[i] * w + gap, ys[j] * h + gap, xs[i + 1] * w - gap, ys[j + 1] * h - gap,
-                10 * dn, 10 * dn, fill
-            )
-        }
-
-        if (!showRoute) {
-            drawPin(canvas, w * 0.5f, h * 0.62f)
-            return
-        }
-
-        // Rute (garis putih tebal sebagai tepi, lalu navy)
-        val path = Path().apply {
-            moveTo(px[0], py[0])
-            for (i in 1 until px.size) lineTo(px[i], py[i])
-        }
-        stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 10 * dn
-        canvas.drawPath(path, stroke)
-        stroke.color = navy; stroke.strokeWidth = 5 * dn
-        canvas.drawPath(path, stroke)
-
-        // Titik awal
-        fill.color = 0xFFFFFFFF.toInt()
-        canvas.drawCircle(px[0], py[0], 11 * dn, fill)
-        stroke.color = gold; stroke.strokeWidth = 3.5f * dn
-        canvas.drawCircle(px[0], py[0], 11 * dn, stroke)
-        fill.color = navy
-        canvas.drawCircle(px[0], py[0], 4 * dn, fill)
-
-        // Pin tujuan
-        drawPin(canvas, px.last(), py.last())
-
-        // Kendaraan
-        val (vx, vy) = pointAt(progress)
-        fill.color = navy
-        canvas.drawCircle(vx, vy, 14 * dn, fill)
-        stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 3 * dn
-        canvas.drawCircle(vx, vy, 14 * dn, stroke)
-        fill.color = gold
-        canvas.drawCircle(vx, vy, 5 * dn, fill)
+    private fun vehicleBitmap(): Bitmap {
+        val s = (38 * dn).toInt()
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = s / 2f
+        p.style = Paint.Style.FILL; p.color = navy
+        c.drawCircle(cx, cx, cx - 3 * dn, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3 * dn; p.color = 0xFFFFFFFF.toInt()
+        c.drawCircle(cx, cx, cx - 3 * dn, p)
+        p.style = Paint.Style.FILL; p.color = gold
+        c.drawCircle(cx, cx, 6 * dn, p)
+        return b
     }
 
-    private fun drawPin(canvas: Canvas, x: Float, y: Float) {
-        val r = 13 * dn
-        val cy = y - 24 * dn
-        fill.color = navy
-        canvas.drawCircle(x, cy, r, fill)
+    private fun pinBitmap(): Bitmap {
+        val w = (32 * dn).toInt()
+        val h = (44 * dn).toInt()
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = w / 2f
+        val cy = 16 * dn
+        p.color = navy
+        c.drawCircle(cx, cy, 13 * dn, p)
         val tri = Path().apply {
-            moveTo(x - 9 * dn, cy + 8 * dn)
-            lineTo(x + 9 * dn, cy + 8 * dn)
-            lineTo(x, y)
+            moveTo(cx - 9 * dn, cy + 8 * dn)
+            lineTo(cx + 9 * dn, cy + 8 * dn)
+            lineTo(cx, h.toFloat())
             close()
         }
-        canvas.drawPath(tri, fill)
-        fill.color = gold
-        canvas.drawCircle(x, cy, 5.5f * dn, fill)
-    }
-
-    private fun pointAt(f: Float): Pair<Float, Float> {
-        val d = f.coerceIn(0f, 1f) * total
-        for (i in 1 until cum.size) {
-            if (d <= cum[i]) {
-                val seg = (cum[i] - cum[i - 1]).coerceAtLeast(1f)
-                val t = (d - cum[i - 1]) / seg
-                return Pair(px[i - 1] + (px[i] - px[i - 1]) * t, py[i - 1] + (py[i] - py[i - 1]) * t)
-            }
-        }
-        return Pair(px.last(), py.last())
+        c.drawPath(tri, p)
+        p.color = gold
+        c.drawCircle(cx, cy, 5.5f * dn, p)
+        return b
     }
 }

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Lupa Kata Sandi"
+            android:textColor="@color/navy"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Masukkan ID petugas dan nomor HP yang terdaftar di sistem, lalu buat kata sandi baru."
+            android:textColor="@color/muted"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/Lbl"
+            android:text="ID Petugas" />
+
+        <EditText
+            android:id="@+id/etForgotId"
+            style="@style/Input"
+            android:hint="DRV-001"
+            android:inputType="textCapCharacters"
+            android:maxLines="1" />
+
+        <TextView
+            style="@style/Lbl"
+            android:text="Nomor HP terdaftar" />
+
+        <EditText
+            android:id="@+id/etForgotPhone"
+            style="@style/Input"
+            android:hint="081234567890"
+            android:inputType="phone"
+            android:maxLines="1" />
+
+        <TextView
+            style="@style/Lbl"
+            android:text="Kata sandi baru" />
+
+        <EditText
+            android:id="@+id/etForgotNew"
+            style="@style/Input"
+            android:hint="Minimal 6 karakter"
+            android:inputType="textPassword"
+            android:maxLines="1" />
+
+        <TextView
+            style="@style/Lbl"
+            android:text="Ulangi kata sandi baru" />
+
+        <EditText
+            android:id="@+id/etForgotConfirm"
+            style="@style/Input"
+            android:inputType="textPassword"
+            android:maxLines="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnForgotCancel"
+                style="@style/Btn.Outline"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="Batal" />
+
+            <Button
+                android:id="@+id/btnForgotSave"
+                style="@style/Btn.Navy"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Simpan" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

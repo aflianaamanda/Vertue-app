@@ -28,6 +28,9 @@ class PaymentActivity : BaseActivity() {
     private var proofFile: File? = null
     private lateinit var order: Order
 
+    /** true begitu "Kirim Bukti" ditekan pertama kali (BUG-09). */
+    private var submitting = false
+
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) handlePicked(uri)
     }
@@ -51,7 +54,7 @@ class PaymentActivity : BaseActivity() {
         val settle = o.dpPaid
 
         // Ringkasan pembayaran
-        val estimatedRange = o.note.substringAfter("Estimasi katalog: ", "").substringBefore(". DP")
+        val estimatedRange = o.estimateRange
         val hasRangeEstimate = estimatedRange.isNotBlank()
         findViewById<TextView>(R.id.tvSumOrder).text = "#${o.id}"
         findViewById<TextView>(R.id.tvSumType).text = if (settle) "Pelunasan" else "DP (50%)"
@@ -87,12 +90,16 @@ class PaymentActivity : BaseActivity() {
         findViewById<View>(R.id.boxUpload).setOnClickListener { picker.launch("image/*") }
 
         // Kirim bukti
-        findViewById<Button>(R.id.btnSend).setOnClickListener {
+        findViewById<Button>(R.id.btnSend).setOnClickListener { btn ->
+            // BUG-09: abaikan ketukan berikutnya selama pengiriman pertama diproses
+            if (submitting) return@setOnClickListener
             val f = proofFile
             if (f == null || !f.exists()) {
                 toast("Upload bukti transfer terlebih dahulu")
                 return@setOnClickListener
             }
+            submitting = true
+            btn.isEnabled = false
             Repo.submitProof(order, order.dpPaid, f.absolutePath)
             Repo.save(applicationContext)
             showSuccessDialog()
@@ -138,9 +145,12 @@ class PaymentActivity : BaseActivity() {
                 bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * r).toInt(), (bmp.height * r).toInt(), true)
             }
 
+            // BUG-10: nama berkas unik (pakai timestamp) supaya bukti sebelumnya tidak tertimpa
             val dir = File(filesDir, "proofs").apply { mkdirs() }
-            val file = File(dir, "${order.id}_${if (order.dpPaid) "final" else "dp"}.jpg")
+            val file = File(dir, "${order.id}_${if (order.dpPaid) "final" else "dp"}_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            // Draf yang diganti sebelum dikirim tidak perlu disimpan; bukti yang sudah terkirim tidak disentuh
+            proofFile?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }?.delete()
             proofFile = file
 
             findViewById<ImageView>(R.id.ivPreview).apply {

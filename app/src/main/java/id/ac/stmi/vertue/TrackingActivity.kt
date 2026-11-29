@@ -11,16 +11,26 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 0 = tidak ada driver aktif, 1 = driver menuju lokasi jemput, 2 = mobil ke workshop, 3 = diantar kembali */
 fun trackPhase(o: Order): Int = when {
     o.status == OrderStatus.DELIVERING -> 3
-    o.isPickup && o.dpPaid && !o.cancelled && o.step <= 2 -> o.step
+    o.isPickup && !o.cancelled && o.step <= 2 && !DriverStore.isPickupFinished(o.id) &&
+            (o.dpPaid || DriverStore.find(o.id, TaskKind.PICKUP) != null) -> o.step
     else -> 0
 }
 
 class TrackingActivity : BaseActivity() {
     private var selectedId: String? = null
+
+    // Status driver dari Firebase (dipakai untuk label tombol "Lacak Driver")
+    private var stopObserve: (() -> Unit)? = null
+    private var observedId: String? = null
+    private var driverLive = false
 
     private val stepIcons = intArrayOf(
         R.drawable.ic_step_confirm, R.drawable.ic_step_inspect, R.drawable.ic_step_dismantle, R.drawable.ic_step_pattern,
@@ -45,6 +55,30 @@ class TrackingActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         bind()
+    }
+
+    override fun onStop() {
+        stopObserve?.invoke()
+        stopObserve = null
+        observedId = null
+        super.onStop()
+    }
+
+    /** Dengarkan Firebase: apakah driver sedang aktif mengirim lokasi untuk pesanan ini? */
+    private fun observeDriver(orderId: String) {
+        if (observedId == orderId && stopObserve != null) return
+        stopObserve?.invoke()
+        observedId = orderId
+        driverLive = false
+        stopObserve = TrackingRepo.observe(orderId) { p ->
+            driverLive = p != null && p.active
+            updateTrackButton()
+        }
+    }
+
+    private fun updateTrackButton() {
+        (findViewById<View>(R.id.btnTrackLive) as? TextView)?.text =
+            if (driverLive) "Lacak Driver · Live" else "Lacak Driver"
     }
 
     private fun showOrderPicker() {
@@ -80,11 +114,21 @@ class TrackingActivity : BaseActivity() {
         }
 
         content.visibility = View.VISIBLE
-        btnTrack.visibility = View.VISIBLE
         empty.visibility = View.GONE
 
-        // Tombol utama "Lacak Pesanan" -> halaman posisi langsung
-        btnTrack.setOnClickListener { go(LiveTrackingActivity::class.java, o.id) }
+        // Lacak Driver hanya untuk order yang minta dijemput. Order antar sendiri tetap punya
+        // tahap & foto pengerjaan, tapi tanpa pelacakan driver.
+        if (o.isPickup) {
+            btnTrack.visibility = View.VISIBLE
+            btnTrack.setOnClickListener { go(LiveTrackingActivity::class.java, o.id) }
+            observeDriver(o.id)
+            updateTrackButton()
+        } else {
+            btnTrack.visibility = View.GONE
+            stopObserve?.invoke()
+            stopObserve = null
+            observedId = null
+        }
 
         bindDriver(o)
 
@@ -102,11 +146,13 @@ class TrackingActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvHint).text = when (o.status) {
             OrderStatus.WAITING_DP      -> "Bayar DP sebelum ${o.dpDeadline} agar pesanan diproses."
             OrderStatus.VERIFYING_DP    -> "Bukti DP sedang diverifikasi petugas."
-            OrderStatus.DP_REJECTED     -> "Bukti DP ditolak. Unggah ulang bukti transfer."
-            OrderStatus.IN_PROGRESS     -> "Tinggal ${8 - o.step} tahap lagi. Kamu akan dapat notifikasi saat mobil siap."
+            OrderStatus.DP_REJECTED     -> "Bukti DP ditolak${reasonSuffix(o)}. Unggah ulang bukti transfer."
+            OrderStatus.IN_PROGRESS     ->
+                if (!o.isPickup && o.step == 1) "Antar mobil Anda ke workshop. Pengerjaan dimulai setelah montir menerima mobil."
+                else "Tinggal ${8 - o.step} tahap lagi. Kamu akan dapat notifikasi saat mobil siap."
             OrderStatus.READY           -> "Mobil siap. Lunasi sisa tagihan sebelum pengambilan/pengantaran."
             OrderStatus.VERIFYING_FINAL -> "Bukti pelunasan sedang diverifikasi."
-            OrderStatus.FINAL_REJECTED  -> "Bukti pelunasan ditolak. Unggah ulang bukti transfer."
+            OrderStatus.FINAL_REJECTED  -> "Bukti pelunasan ditolak${reasonSuffix(o)}. Unggah ulang bukti transfer."
             OrderStatus.DELIVERING      -> "Mobil sedang diantar kembali ke alamat Anda."
             OrderStatus.COMPLETED       -> "Pesanan selesai. Terima kasih!"
             OrderStatus.CANCELLED       -> "Pesanan dibatalkan."
@@ -125,6 +171,8 @@ class TrackingActivity : BaseActivity() {
 
         bindTimeline(o)
     }
+
+    private fun reasonSuffix(o: Order) = if (o.rejectReason.isNotBlank()) " (alasan: ${o.rejectReason})" else ""
 
     private fun bindDriver(o: Order) {
         val cardDriver = findViewById<View>(R.id.cardDriver)
@@ -157,9 +205,10 @@ class TrackingActivity : BaseActivity() {
                         .setTitle("Konfirmasi Penjemputan")
                         .setMessage("Apakah driver sudah menjemput mobil Anda?")
                         .setPositiveButton("Ya, Sudah") { _, _ ->
-                            o.step = 2
+                            Repo.advance(o) // naik ke tahap 2, isi tanggal mulai, simpan langsung
                             Repo.orders.remove(o)
                             Repo.orders.add(0, o)
+                            Repo.save(applicationContext)
                             toast("Status diperbarui: Mobil menuju workshop")
                             bind()
                         }
@@ -178,9 +227,16 @@ class TrackingActivity : BaseActivity() {
                 btnConfirm.visibility = View.VISIBLE
                 btnConfirm.text = "Mobil sudah diterima"
                 btnConfirm.setOnClickListener {
-                    o.delivered = true
-                    toast("Terima kasih! Pesanan selesai.")
-                    bind()
+                    AlertDialog.Builder(this)
+                        .setTitle("Konfirmasi Penerimaan")
+                        .setMessage("Apakah mobil sudah Anda terima?")
+                        .setPositiveButton("Ya, Sudah") { _, _ ->
+                            Repo.markDelivered(o) // pesanan selesai + disimpan langsung
+                            toast("Terima kasih! Pesanan selesai.")
+                            bind()
+                        }
+                        .setNegativeButton("Belum", null)
+                        .show()
                 }
             }
         }
@@ -218,8 +274,77 @@ class TrackingActivity : BaseActivity() {
             icon.setColorFilter(if (done || active) getColor(R.color.navy) else 0xFFB4BBC8.toInt())
 
             row.findViewById<View>(R.id.chipNow).visibility = if (active) View.VISIBLE else View.GONE
-            row.findViewById<View>(R.id.photos).visibility = if (active && i == 5) View.VISIBLE else View.GONE
+
+            when (i) {
+                2 -> bindDriverPhotos(row, o)                                   // foto kondisi mobil dari driver
+                in FIRST_WORK_STEP..LAST_WORK_STEP -> bindMontirPhotos(row, o, i) // foto proses dari montir
+            }
             box.addView(row)
         }
+    }
+
+    /** Foto kondisi mobil dari driver (tugas jemput) tampil di tahap "Mobil diterima & inspeksi awal". */
+    private fun bindDriverPhotos(row: View, o: Order) {
+        val task = DriverStore.find(o.id, TaskKind.PICKUP)
+        val shown = PHOTO_SLOTS.mapNotNull { (key, label) ->
+            task?.photos?.get(key)?.takeIf { File(it).exists() }?.let { label to it }
+        }
+        fillPhotos(
+            row.findViewById(R.id.driverPhotosWrap),
+            row.findViewById(R.id.driverPhotos),
+            shown,
+            "Foto kondisi mobil"
+        )
+    }
+
+    /** Foto proses dari montir: langsung tampil di tahapnya begitu diunggah (tahap 3-7). */
+    private fun bindMontirPhotos(row: View, o: Order, step: Int) {
+        val log = MontirStore.log(o.id, step)
+        val paths = log?.photos?.filter { File(it).exists() }.orEmpty()
+        if (paths.isNotEmpty()) {
+            val time = SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")).format(Date(File(paths.last()).lastModified()))
+            row.findViewById<TextView>(R.id.tvPhotosLabel).text =
+                "Foto proses (${paths.size}) · Teknisi: ${log?.teknisi.orEmpty()} · $time"
+        }
+        fillPhotos(
+            row.findViewById(R.id.driverPhotosWrap),
+            row.findViewById(R.id.driverPhotos),
+            paths.mapIndexed { idx, p -> "Foto ${idx + 1}" to p },
+            "Foto proses"
+        )
+    }
+
+    private fun fillPhotos(wrap: View, box: LinearLayout, shown: List<Pair<String, String>>, desc: String) {
+        box.removeAllViews()
+        if (shown.isEmpty()) {
+            wrap.visibility = View.GONE
+            return
+        }
+        wrap.visibility = View.VISIBLE
+        shown.forEach { (label, path) ->
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(84), dp(64)).apply { marginEnd = dp(8) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundResource(R.drawable.bg_photo)
+                clipToOutline = true
+                contentDescription = "$desc: $label"
+                setImageBitmap(PhotoUtil.thumb(path, 240))
+                setOnClickListener { showPhoto(label, path) }
+            }
+            box.addView(iv)
+        }
+    }
+
+    private fun showPhoto(label: String, path: String) {
+        val iv = ImageView(this).apply {
+            adjustViewBounds = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setImageBitmap(PhotoUtil.thumb(path, 1080))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setView(iv)
+            .setPositiveButton("Tutup", null)
+            .show()
     }
 }

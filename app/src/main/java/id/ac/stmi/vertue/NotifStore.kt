@@ -1,40 +1,250 @@
+
 package id.ac.stmi.vertue
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
-/**
- * Penyimpan status baca & waktu notifikasi (lokal di SharedPreferences).
- */
-object NotifStore {
-private fun p(c: Context) = c.getSharedPreferences("vertue_notif", Context.MODE_PRIVATE)
-
-// Status yang sifatnya informasi saja: dianggap sudah dibaca sejak awal.
-private val informational = setOf(
-        OrderStatus.VERIFYING_DP, OrderStatus.VERIFYING_FINAL,
-        OrderStatus.COMPLETED, OrderStatus.CANCELLED
+/** Satu peristiwa perubahan status pesanan yang tercatat di riwayat notifikasi. */
+data class NotifEvent(
+    val id: String,
+    val orderId: String,
+    val status: OrderStatus,
+    val step: Int,
+    val title: String,
+    val body: String,
+    val time: Long,
+    val seq: Int
 )
 
-/** Kunci unik satu notifikasi: berubah saat status (atau tahap pengerjaan) pesanan berubah. */
-fun keyOf(o: Order): String =
-        "${o.id}:${o.status.name}:${if (o.status == OrderStatus.IN_PROGRESS) o.step else 0}"
+/**
+ * Riwayat notifikasi (lokal di SharedPreferences).
+ */
+object NotifStore {
+    private const val MAX_EVENTS = 300
 
-fun firstSeen(c: Context, key: String): Long {
-    val k = "t_$key"
-    val saved = p(c).getLong(k, 0L)
-    if (saved != 0L) return saved
-    val now = System.currentTimeMillis()
-    p(c).edit().putLong(k, now).apply()
-    return now
-}
+    private fun p(c: Context) =
+        c.getSharedPreferences("vertue_notif", Context.MODE_PRIVATE)
 
-fun isUnread(c: Context, o: Order): Boolean =
-o.status !in informational && !p(c).getBoolean("r_${keyOf(o)}", false)
+    // Status informasi dianggap sudah dibaca sejak awal.
+    private val informational = setOf(
+        OrderStatus.VERIFYING_DP,
+        OrderStatus.VERIFYING_FINAL,
+        OrderStatus.COMPLETED,
+        OrderStatus.CANCELLED
+    )
 
-fun markRead(c: Context, keys: Collection<String>) {
-    val e = p(c).edit()
-    keys.forEach { e.putBoolean("r_$it", true) }
-    e.apply()
-}
+    private fun stepOf(o: Order) =
+        if (o.status == OrderStatus.IN_PROGRESS) o.step else 0
 
-fun unreadCount(c: Context): Int = Repo.orders.count { isUnread(c, it) }
+    /** Judul dan isi notifikasi untuk keadaan pesanan saat ini. */
+    private fun describe(o: Order): Pair<String, String> =
+        when (o.status) {
+            OrderStatus.WAITING_DP ->
+                "Menunggu pembayaran DP" to
+                        "Bayar DP ${o.dp.rp()} sebelum ${o.dpDeadline} agar #${o.id} diproses."
+
+            OrderStatus.VERIFYING_DP ->
+                "DP sedang diverifikasi" to
+                        "Bukti transfer #${o.id} sedang dicek petugas."
+
+            OrderStatus.DP_REJECTED ->
+                "Bukti DP ditolak" to
+                        "Unggah ulang bukti transfer untuk #${o.id}." + reason(o)
+
+            OrderStatus.IN_PROGRESS ->
+                "Tahap: ${Repo.steps[o.step - 1]}" to
+                        "Pesanan #${o.id} tahap ${o.step} dari 8."
+
+            OrderStatus.READY ->
+                "Mobil kamu siap diambil" to
+                        "Pesanan #${o.id} lolos QC. Lunasi ${o.remaining.rp()}."
+
+            OrderStatus.VERIFYING_FINAL ->
+                "Pelunasan diverifikasi" to
+                        "Bukti pelunasan #${o.id} sedang dicek."
+
+            OrderStatus.FINAL_REJECTED ->
+                "Bukti pelunasan ditolak" to
+                        "Unggah ulang bukti untuk #${o.id}." + reason(o)
+
+            OrderStatus.DELIVERING ->
+                "Mobil sedang diantar" to
+                        "Driver mengantar mobil #${o.id} ke alamat Anda."
+
+            OrderStatus.COMPLETED ->
+                "Pesanan selesai" to
+                        "Pesanan #${o.id} selesai. Terima kasih!"
+
+            OrderStatus.CANCELLED ->
+                "Pesanan dibatalkan" to
+                        "Pesanan #${o.id} dibatalkan."
+        }
+
+    private fun reason(o: Order) =
+        if (o.rejectReason.isNotBlank())
+            " Alasan: ${o.rejectReason}"
+        else ""
+
+    private fun readLog(c: Context): JSONArray =
+        try {
+            JSONArray(p(c).getString("log", "[]") ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+
+    private fun fromJson(j: JSONObject): NotifEvent? =
+        try {
+            NotifEvent(
+                id = j.getString("id"),
+                orderId = j.getString("orderId"),
+                status = OrderStatus.valueOf(j.getString("status")),
+                step = j.optInt("step", 0),
+                title = j.getString("title"),
+                body = j.getString("body"),
+                time = j.getLong("time"),
+                seq = j.getInt("seq")
+            )
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * Catat keadaan pesanan sebagai peristiwa baru.
+     */
+    @Synchronized
+    fun record(c: Context, o: Order) {
+        val log = readLog(c)
+        val step = stepOf(o)
+
+        // Peristiwa terakhir untuk pesanan ini.
+        for (i in log.length() - 1 downTo 0) {
+            val e = log.getJSONObject(i)
+
+            if (e.optString("orderId") == o.id) {
+                if (
+                    e.optString("status") == o.status.name &&
+                    e.optInt("step", 0) == step
+                ) {
+                    return
+                }
+                break
+            }
+        }
+
+        val seq = p(c).getInt("seq", 0) + 1
+        val (title, body) = describe(o)
+
+        log.put(
+            JSONObject()
+                .put("id", "e$seq")
+                .put("orderId", o.id)
+                .put("status", o.status.name)
+                .put("step", step)
+                .put("title", title)
+                .put("body", body)
+                .put("time", System.currentTimeMillis())
+                .put("seq", seq)
+        )
+
+        // Batasi ukuran log.
+        val trimmed = JSONArray()
+        val start = maxOf(0, log.length() - MAX_EVENTS)
+
+        for (i in start until log.length()) {
+            trimmed.put(log.get(i))
+        }
+
+        p(c).edit()
+            .putString("log", trimmed.toString())
+            .putInt("seq", seq)
+            .apply()
+    }
+
+    /**
+     * Foto progres baru dari montir.
+     * Dipanggil saat foto pertama setiap tahap diunggah.
+     */
+    @Synchronized
+    fun recordPhoto(
+        c: Context,
+        o: Order,
+        step: Int,
+        stage: String
+    ) {
+        val log = readLog(c)
+        val seq = p(c).getInt("seq", 0) + 1
+
+        log.put(
+            JSONObject()
+                .put("id", "e$seq")
+                .put("orderId", o.id)
+                .put("status", OrderStatus.IN_PROGRESS.name)
+                .put("step", step)
+                .put("title", "Foto progres baru: $stage")
+                .put(
+                    "body",
+                    "Montir mengunggah foto pengerjaan #${o.id}. Lihat di Lacak Pesanan."
+                )
+                .put("time", System.currentTimeMillis())
+                .put("seq", seq)
+        )
+
+        val trimmed = JSONArray()
+        val start = maxOf(0, log.length() - MAX_EVENTS)
+
+        for (i in start until log.length()) {
+            trimmed.put(log.get(i))
+        }
+
+        p(c).edit()
+            .putString("log", trimmed.toString())
+            .putInt("seq", seq)
+            .apply()
+    }
+
+    /** Pastikan keadaan terkini semua pesanan sudah tercatat. */
+    fun sync(c: Context) {
+        Repo.orders.toList().asReversed().forEach { order ->
+            record(c, order)
+        }
+    }
+
+    /** Seluruh riwayat, terbaru di atas. */
+    fun events(c: Context): List<NotifEvent> {
+        sync(c)
+
+        val log = readLog(c)
+        val list = mutableListOf<NotifEvent>()
+
+        for (i in 0 until log.length()) {
+            fromJson(log.getJSONObject(i))?.let { event ->
+                list.add(event)
+            }
+        }
+
+        return list.sortedWith(
+            compareByDescending<NotifEvent> { it.time }
+                .thenByDescending { it.seq }
+        )
+    }
+
+    fun isUnread(c: Context, e: NotifEvent): Boolean =
+        e.status !in informational &&
+                !p(c).getBoolean("r_${e.id}", false)
+
+    fun markRead(c: Context, ids: Collection<String>) {
+        val ed = p(c).edit()
+
+        ids.forEach { id ->
+            ed.putBoolean("r_$id", true)
+        }
+
+        ed.apply()
+    }
+
+    fun unreadCount(c: Context): Int =
+        events(c).count { event ->
+            isUnread(c, event)
+        }
 }

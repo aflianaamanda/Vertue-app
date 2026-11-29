@@ -52,12 +52,16 @@ class ProfileActivity : BaseActivity() {
         findViewById<View>(R.id.btnEditPhoto).setOnClickListener(openPhotoMenu)
         findViewById<View>(R.id.btnEditProfile).setOnClickListener { go(ActivitySetting::class.java) }
 
-        // Tombol back pindah ke Beranda, bukan finish()
+        // BUG-20: tombol back menutup layar profil (finish) supaya tidak menumpuk di back-stack.
+        // Beranda sudah ada di bawahnya; jika profil ternyata layar pertama, buka Beranda dulu.
         findViewById<View>(R.id.btnBack).setOnClickListener {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            )
+            if (isTaskRoot) {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+            }
+            finish()
         }
     }
 
@@ -100,7 +104,10 @@ class ProfileActivity : BaseActivity() {
         }
 
         addRow(more, R.drawable.ic_help, "Bantuan") { showHelp() }
-        addRow(more, R.drawable.ic_notif_build, "Panel Workshop (Demo)") { go(AdminActivity::class.java) }
+        // BUG-17: menu Panel Workshop hanya tampil untuk akun ber-role admin
+        if (Session.isAdmin(this)) {
+            addRow(more, R.drawable.ic_notif_build, "Panel Workshop (Demo)") { go(AdminActivity::class.java) }
+        }
         addRow(more, R.drawable.ic_logout, "Keluar Akun", chevron = false, danger = true) { confirmLogout() }
     }
 

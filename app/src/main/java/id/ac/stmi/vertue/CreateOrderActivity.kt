@@ -20,13 +20,10 @@ import java.util.Calendar
 class CreateOrderActivity : BaseActivity() {
 
     private val rows = mutableListOf<View>()
-    private var selectedIndex = 0
-    private var pickedDate = ""
 
-    // Jika halaman dibuka dari pop-up katalog, layanan sudah dipilih sebelumnya.
-    private var presetService: Service? = null
-    private var presetPriceRange: String = ""
-    private var presetIcon: Int = R.drawable.svc_seat_real
+    /** Indeks layanan terpilih di Catalog.items. Boleh lebih dari satu (BUG-06). */
+    private val selected = linkedSetOf<Int>()
+    private var pickedDate = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,17 +40,23 @@ class CreateOrderActivity : BaseActivity() {
         val etDate = findViewById<EditText>(R.id.etDate)
         val sp = findViewById<Spinner>(R.id.spTime)
 
-        etName.setText(Session.name(this))
-        etPhone.setText(Session.phone(this))
-        etAddr.setText(Session.address(this))
+        if (savedInstanceState == null) {
+            etName.setText(Session.name(this))
+            etPhone.setText(Session.phone(this))
+            etAddr.setText(Session.address(this))
+        }
         sp.adapter = ArrayAdapter.createFromResource(this, R.array.jam_antar, android.R.layout.simple_spinner_dropdown_item)
 
-        val presetName = intent.getStringExtra("service_name")
-        if (!presetName.isNullOrBlank()) {
-            val basePrice = intent.getLongExtra("service_price_base", 0L)
-            presetPriceRange = intent.getStringExtra("service_price_range").orEmpty()
-            presetIcon = intent.getIntExtra("service_icon", R.drawable.svc_seat_real)
-            if (basePrice > 0L) presetService = Service(presetName, basePrice)
+        // Pilihan awal: dipulihkan setelah rotasi, atau layanan dari pop-up katalog
+        val saved = savedInstanceState?.getIntArray("selected")
+        if (saved != null) {
+            saved.forEach { if (it in Catalog.items.indices) selected.add(it) }
+            pickedDate = savedInstanceState?.getString("date").orEmpty()
+            if (pickedDate.isNotEmpty()) etDate.setText(pickedDate)
+        } else {
+            val presetName = intent.getStringExtra("service_name")
+            val idx = Catalog.items.indexOfFirst { it.name == presetName }
+            if (idx >= 0) selected.add(idx)
         }
 
         buildServiceCards()
@@ -75,42 +78,60 @@ class CreateOrderActivity : BaseActivity() {
             val addr = etAddr.text.toString().trim()
             val car = etCar.text.toString().trim()
             val plate = etPlate.text.toString().trim().uppercase()
-            val s = selected()
+            val chosen = selected.sorted().map { Catalog.items[it] }
+            val priced = chosen.filter { !it.isConsult }
 
             when {
-                !Regex("^\\p{L}[\\p{L} .'-]{2,49}$").matches(name) -> { etName.error = "Nama 3-50 karakter, hanya huruf, spasi, titik, apostrof, atau strip"; etName.requestFocus() }
+                !isValidName(name) -> { etName.error = NAME_RULE_MSG; etName.requestFocus() }
                 !Regex("^(\\+62|62|0)8[0-9]{8,12}$").matches(phone) -> { etPhone.error = "Nomor telepon tidak valid"; etPhone.requestFocus() }
                 addr.isEmpty() -> { etAddr.error = "Alamat wajib diisi"; etAddr.requestFocus() }
                 addr.length > 200 || addr.contains('<') || addr.contains('>') -> { etAddr.error = "Alamat maksimal 200 karakter dan tidak boleh memuat < atau >"; etAddr.requestFocus() }
                 car.length < 3 || car.length > 40 || car.contains('<') || car.contains('>') -> { etCar.error = "Merek & tipe mobil 3-40 karakter dan tidak boleh memuat < atau >"; etCar.requestFocus() }
                 etNote.text.length > 200 || etNote.text.contains('<') || etNote.text.contains('>') -> { etNote.error = "Catatan maksimal 200 karakter dan tidak boleh memuat < atau >"; etNote.requestFocus() }
                 !Regex("^[A-Z]{1,2}\\s?\\d{1,4}\\s?[A-Z]{0,3}$").matches(plate) -> { etPlate.error = "Plat tidak valid, contoh: B 1234 XYZ"; etPlate.requestFocus() }
-                s == null -> toast("Pilih layanan terlebih dahulu")
+                chosen.isEmpty() -> toast("Pilih minimal satu layanan")
+                priced.isEmpty() -> {
+                    // Semua pilihan berharga "Konsultasi": harga dibahas langsung dengan workshop
+                    toast("Layanan konsultasi dibahas dulu dengan workshop")
+                    showHelp()
+                }
                 pickedDate.isEmpty() -> toast("Pilih tanggal antar mobil")
                 !findViewById<CheckBox>(R.id.cbTerms).isChecked -> toast("Setujui syarat & ketentuan dulu")
                 else -> {
                     val pickup = findViewById<CheckBox>(R.id.cbPickup).isChecked
+                    val total = priced.sumOf { it.basePrice }
+                    val range = priced.joinToString(" + ") { it.price }
+                    val consult = chosen.filter { it.isConsult }
+
+                    val title = when (chosen.size) {
+                        1 -> chosen[0].name
+                        2 -> "${chosen[0].name} + ${chosen[1].name}"
+                        else -> "${chosen[0].name} + ${chosen.size - 1} layanan lainnya"
+                    }
                     val note = buildString {
                         append(if (pickup) "Jemput" else "Antar").append(" $pickedDate, ").append(sp.selectedItem)
-                        if (presetService != null) {
-                            append(" · Estimasi katalog: ").append(presetPriceRange)
-                            append(". DP awal dihitung dari batas bawah estimasi; harga final dan sisa tagihan dikonfirmasi setelah inspeksi.")
+                        if (chosen.size > 1) append(" · Layanan: ").append(chosen.joinToString(", ") { it.name })
+                        append(" · Estimasi katalog: ").append(range)
+                        append(". DP awal dihitung dari batas bawah estimasi; harga final dan sisa tagihan dikonfirmasi setelah inspeksi.")
+                        if (consult.isNotEmpty()) {
+                            append(" Harga ").append(consult.joinToString(", ") { it.name }).append(" menyusul (konsultasi).")
                         }
                         val extra = etNote.text.toString().trim()
                         if (extra.isNotEmpty()) append(" · ").append(extra)
                     }
                     val o = Order(
                         id = Repo.nextId(),
-                        title = s.name,
-                        total = s.price,
+                        title = title,
+                        total = total,
                         created = Repo.today(),
                         note = note,
                         isPickup = pickup,
                         pickupAddress = if (pickup) addr else "",
                         carModel = car,
-                        plate = plate
+                        plate = plate,
+                        estimateRange = range
                     )
-                    Repo.orders.add(0, o)
+                    Repo.addOrder(o)
                     go(PaymentActivity::class.java, o.id)
                     finish()
                 }
@@ -118,58 +139,49 @@ class CreateOrderActivity : BaseActivity() {
         }
     }
 
-    /** Tampilkan satu layanan jika dipilih dari katalog; selain itu tampilkan pilihan bawaan. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putIntArray("selected", selected.toIntArray())
+        outState.putString("date", pickedDate)
+    }
+
+    /**
+     * BUG-05: daftar layanan diambil dari Catalog (sumber data yang sama dengan Katalog Layanan),
+     * termasuk layanan berharga "Konsultasi".
+     * BUG-06: semua kartu bisa diketuk kapan saja; boleh memilih lebih dari satu layanan.
+     */
     private fun buildServiceCards() {
         val container = findViewById<LinearLayout>(R.id.serviceList)
-        val sectionTitle = findViewById<TextView>(R.id.tvServiceSectionTitle)
+        findViewById<TextView>(R.id.tvServiceSectionTitle).text = "Pilih Layanan (boleh lebih dari satu)"
         val inflater = LayoutInflater.from(this)
 
-        if (presetService != null) {
-            sectionTitle.text = "Layanan Dipilih"
+        Catalog.items.forEachIndexed { i, item ->
             val v = inflater.inflate(R.layout.item_service_choice, container, false)
-            v.findViewById<ImageView>(R.id.ivChoiceIcon).setImageResource(presetIcon)
-            v.findViewById<TextView>(R.id.tvChoiceName).text = presetService!!.name
-            v.findViewById<TextView>(R.id.tvChoiceSub).text = "Dipilih dari katalog layanan"
-            v.findViewById<TextView>(R.id.tvChoicePrice).text = presetPriceRange
-            v.findViewById<ImageView>(R.id.ivChoiceCheck).setImageResource(R.drawable.ic_radio_on)
-            v.isClickable = false
-            v.isFocusable = false
-            container.addView(v)
-            rows.add(v)
-            updateSummary()
-            return
-        }
-
-        sectionTitle.text = "Pilih Layanan"
-        Repo.services.forEachIndexed { i, service ->
-            val v = inflater.inflate(R.layout.item_service_choice, container, false)
-
-            // "Lapis Jok Kulit Full (Sedan)" -> judul "Lapis Jok Kulit Full", keterangan "Sedan"
-            val open = service.name.indexOf('(')
-            val close = service.name.lastIndexOf(')')
-            val title = if (open > 0) service.name.substring(0, open).trim() else service.name
-            val sub = if (open > 0 && close > open) service.name.substring(open + 1, close).trim() else "Layanan Vertue"
-
-            v.findViewById<ImageView>(R.id.ivChoiceIcon).setImageResource(
-                if (service.name.contains("Setir", ignoreCase = true)) R.drawable.svc_steering else R.drawable.svc_seat_real
-            )
-            v.findViewById<TextView>(R.id.tvChoiceName).text = title
-            v.findViewById<TextView>(R.id.tvChoiceSub).text = sub
-            v.findViewById<TextView>(R.id.tvChoicePrice).text = service.price.rp()
-            v.setOnClickListener { select(i) }
+            v.findViewById<ImageView>(R.id.ivChoiceIcon).setImageResource(item.icon)
+            v.findViewById<TextView>(R.id.tvChoiceName).text = item.name
+            v.findViewById<TextView>(R.id.tvChoiceSub).text =
+                if (item.isConsult) "${item.category} · harga dikonsultasikan" else item.category
+            v.findViewById<TextView>(R.id.tvChoicePrice).text = item.price
+            v.isClickable = true
+            v.isFocusable = true
+            v.setOnClickListener { toggle(i) }
 
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = dp(10)
             container.addView(v, lp)
             rows.add(v)
         }
-        select(0)
+        refreshSelection()
     }
 
-    private fun select(index: Int) {
-        selectedIndex = index
+    private fun toggle(index: Int) {
+        if (!selected.add(index)) selected.remove(index)
+        refreshSelection()
+    }
+
+    private fun refreshSelection() {
         rows.forEachIndexed { i, v ->
-            val on = i == index
+            val on = i in selected
             v.isSelected = on
             v.findViewById<ImageView>(R.id.ivChoiceCheck)
                 .setImageResource(if (on) R.drawable.ic_radio_on else R.drawable.ic_radio_off)
@@ -177,16 +189,27 @@ class CreateOrderActivity : BaseActivity() {
         updateSummary()
     }
 
-    private fun selected(): Service? = presetService ?: Repo.services.getOrNull(selectedIndex)
-
     private fun updateSummary() {
-        val s = selected() ?: return
-        val dp = s.price / 2
-        findViewById<TextView>(R.id.tvTotal).text =
-            if (presetService != null) presetPriceRange else s.price.rp()
-        findViewById<TextView>(R.id.tvDp).text = dp.rp()
-        findViewById<TextView>(R.id.tvRemain).text =
-            if (presetService != null) "Menunggu harga final" else (s.price - dp).rp()
+        val chosen = selected.map { Catalog.items[it] }
+        val priced = chosen.filter { !it.isConsult }
+        val tvTotal = findViewById<TextView>(R.id.tvTotal)
+        val tvDp = findViewById<TextView>(R.id.tvDp)
+        val tvRemain = findViewById<TextView>(R.id.tvRemain)
+
+        when {
+            chosen.isEmpty() -> {
+                tvTotal.text = "-"; tvDp.text = "-"; tvRemain.text = "-"
+            }
+            priced.isEmpty() -> {
+                tvTotal.text = "Konsultasi"; tvDp.text = "-"; tvRemain.text = "Hubungi workshop"
+            }
+            else -> {
+                val base = priced.sumOf { it.basePrice }
+                tvTotal.text = "Estimasi " + priced.joinToString(" + ") { it.price }
+                tvDp.text = (base / 2).rp()
+                tvRemain.text = "Menunggu harga final"
+            }
+        }
     }
 
     /**

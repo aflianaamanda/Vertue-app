@@ -117,16 +117,16 @@
             app:strokeColor="#80FFFFFF"
             app:strokeWidth="1.5dp" />
 
-        <!-- Button 2: Masuk sebagai Driver (Gold Outlined Capsule) -->
+        <!-- Button 2: Masuk sebagai Petugas (Gold Outlined Capsule) -->
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnDriver"
+            android:id="@+id/btnStaff"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:layout_marginTop="12dp"
             android:backgroundTint="@color/transparent"
             android:fontFamily="sans-serif-medium"
-            android:text="Masuk sebagai Driver"
+            android:text="Masuk sebagai Petugas"
             android:textAllCaps="false"
             android:textColor="@color/soft_gold"
             android:textSize="16sp"

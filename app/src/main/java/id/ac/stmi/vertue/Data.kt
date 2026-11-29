@@ -1,10 +1,16 @@
 package id.ac.stmi.vertue
 
 import android.content.Context
+import android.util.Base64
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -13,6 +19,14 @@ const val BANK_NAME = "BCA"
 const val ACCOUNT_NO = "8820 1234 5678"
 const val ACCOUNT_HOLDER = "EDI"
 const val PAY_DEADLINE_HOURS = 24L
+
+/**
+ * AKUN DEMO ADMIN (BUG-17).
+ * Hanya akun ini yang berperan "admin" dan boleh membuka Panel Workshop.
+ * Untuk produksi, ganti dengan autentikasi server-side.
+ */
+const val DEMO_ADMIN_EMAIL = "admin@vertue.id"
+const val DEMO_ADMIN_PASSWORD = "admin123"
 
 private val ID_LOCALE = Locale("id", "ID")
 
@@ -55,7 +69,11 @@ data class Order(
     var driver: Driver? = null,
     var dpProof: String? = null,
     var finalProof: String? = null,
-    var priceConfirmed: Boolean = false
+    var priceConfirmed: Boolean = false,
+    /** Rentang harga katalog (estimasi). Kosong = harga pasti. (BUG-11) */
+    val estimateRange: String = "",
+    /** Alasan penolakan bukti transfer dari admin. (BUG-18) */
+    var rejectReason: String = ""
 ) {
     val dp: Long get() = total / 2
     val dpPaid: Boolean get() = dpStatus == PaymentStatus.CONFIRMED
@@ -63,6 +81,9 @@ data class Order(
     val done: Boolean get() = dpPaid && step >= 8
     val remaining: Long get() = when { paidFull -> 0L; dpPaid -> total - dp; else -> total }
     val payAmount: Long get() = if (!dpPaid) dp else remaining
+
+    /** true selama nominal masih estimasi awal dan harga final belum dikonfirmasi workshop. */
+    val isEstimate: Boolean get() = estimateRange.isNotBlank() && !priceConfirmed
 
     val status: OrderStatus
         get() = when {
@@ -87,6 +108,9 @@ data class Order(
         get() = SimpleDateFormat("d MMM yyyy, HH.mm", ID_LOCALE).format(Date(createdAt + PAY_DEADLINE_HOURS * 3_600_000L))
 
     fun invoiceNo(final: Boolean): String = (if (final) "INV-LN-" else "INV-DP-") + id.removePrefix("ORD-")
+
+    /** Nomor invoice resmi yang sedang berlaku: INV-DP sebelum siap pelunasan, INV-LN setelahnya. (BUG-12) */
+    val currentInvoiceNo: String get() = invoiceNo(done || paidFull)
 }
 
 object Repo {
@@ -136,6 +160,7 @@ object Repo {
         orders.clear()
         orders.addAll(seedOrders())
         counter = 4025
+        persist()
     }
 
     private var counter = 4025
@@ -144,7 +169,11 @@ object Repo {
 
     private var loaded = false
 
+    /** Context aplikasi, disimpan supaya setiap perubahan bisa langsung ditulis ke penyimpanan lokal. */
+    private var appCtx: Context? = null
+
     fun load(c: Context) {
+        appCtx = c.applicationContext
         if (loaded) return
         loaded = true
         val raw = c.getSharedPreferences("vertue_orders", Context.MODE_PRIVATE).getString("data", null) ?: return
@@ -165,6 +194,17 @@ object Repo {
         orders.forEach { arr.put(orderToJson(it)) }
         val root = JSONObject().put("counter", counter).put("orders", arr)
         c.getSharedPreferences("vertue_orders", Context.MODE_PRIVATE).edit().putString("data", root.toString()).apply()
+    }
+
+    /** Simpan langsung (BUG-13, BUG-14, BUG-18). */
+    private fun persist() {
+        appCtx?.let { save(it) }
+    }
+
+    /** Simpan + catat riwayat notifikasi untuk perubahan status pesanan (BUG-19). */
+    private fun changed(o: Order) {
+        appCtx?.let { NotifStore.record(it, o) }
+        persist()
     }
 
     private fun orderToJson(o: Order): JSONObject = JSONObject()
@@ -189,12 +229,19 @@ object Repo {
         .put("dpProof", o.dpProof)
         .put("finalProof", o.finalProof)
         .put("priceConfirmed", o.priceConfirmed)
+        .put("estimateRange", o.estimateRange)
+        .put("rejectReason", o.rejectReason)
 
     private fun orderFromJson(j: JSONObject): Order {
         val infoArr = j.optJSONArray("info")
         val info = mutableListOf<String>()
         if (infoArr != null) for (i in 0 until infoArr.length()) info.add(infoArr.getString(i))
         val d = j.optJSONObject("driver")
+        val note = j.optString("note", "")
+        // Data lama: rentang harga disimpan di dalam catatan.
+        val range = j.optString("estimateRange", "").ifBlank {
+            note.substringAfter("Estimasi katalog: ", "").substringBefore(". DP")
+        }
         return Order(
             id = j.getString("id"),
             title = j.getString("title"),
@@ -207,16 +254,18 @@ object Repo {
             delivered = j.getBoolean("delivered"),
             estimate = j.getString("estimate"),
             createdAt = j.getLong("createdAt"),
-            note = j.optString("note", ""),
+            note = note,
             info = info,
             carModel = j.optString("carModel", ""),
             plate = j.optString("plate", ""),
             isPickup = j.optBoolean("isPickup", false),
             pickupAddress = j.optString("pickupAddress", ""),
             driver = if (d != null) Driver(d.getString("name"), d.getString("phone"), d.getString("plate")) else null,
-            dpProof = if (j.has("dpProof")) j.getString("dpProof") else null,
-            finalProof = if (j.has("finalProof")) j.getString("finalProof") else null,
-            priceConfirmed = j.optBoolean("priceConfirmed", false)
+            dpProof = if (j.has("dpProof") && !j.isNull("dpProof")) j.getString("dpProof") else null,
+            finalProof = if (j.has("finalProof") && !j.isNull("finalProof")) j.getString("finalProof") else null,
+            priceConfirmed = j.optBoolean("priceConfirmed", false),
+            estimateRange = range,
+            rejectReason = j.optString("rejectReason", "")
         )
     }
 
@@ -226,22 +275,44 @@ object Repo {
 
     fun today(): String = SimpleDateFormat("d MMM yyyy", ID_LOCALE).format(Date())
 
-    fun expireOverdue() {
-        val now = System.currentTimeMillis()
-        orders.filter { it.dpStatus == PaymentStatus.UNPAID && !it.cancelled && now > it.createdAt + PAY_DEADLINE_HOURS * 3_600_000L }.forEach { it.cancelled = true }
+    /** Tambah pesanan baru, langsung disimpan dan dicatat di riwayat notifikasi. */
+    fun addOrder(o: Order) {
+        orders.add(0, o)
+        changed(o)
     }
 
-    fun confirmPayment(o: Order, final: Boolean, ok: Boolean) {
+    fun expireOverdue() {
+        val now = System.currentTimeMillis()
+        val expired = orders.filter { it.dpStatus == PaymentStatus.UNPAID && !it.cancelled && now > it.createdAt + PAY_DEADLINE_HOURS * 3_600_000L }
+        expired.forEach {
+            it.cancelled = true
+            changed(it)
+        }
+    }
+
+    fun cancel(o: Order) {
+        o.cancelled = true
+        changed(o)
+    }
+
+    /** [reason] wajib diisi admin saat menolak bukti (BUG-18). */
+    fun confirmPayment(o: Order, final: Boolean, ok: Boolean, reason: String = "") {
         if (final) {
             o.finalStatus = if (ok) PaymentStatus.CONFIRMED else PaymentStatus.REJECTED
         } else {
             o.dpStatus = if (ok) PaymentStatus.CONFIRMED else PaymentStatus.REJECTED
             if (ok) {
                 o.step = 1
-                if (o.isPickup && o.driver == null) o.driver = drivers.random()
                 o.estimate = daysFromNow(14)
             }
         }
+        o.rejectReason = if (ok) "" else reason.trim()
+        changed(o)
+    }
+
+    fun confirmPrice(o: Order) {
+        o.priceConfirmed = true
+        persist()
     }
 
     fun submitProof(o: Order, isFinal: Boolean, proof: String) {
@@ -252,8 +323,11 @@ object Repo {
             o.dpProof = proof
             o.dpStatus = PaymentStatus.VERIFYING
         }
+        o.rejectReason = ""
+        changed(o)
     }
 
+    /** Pindah ke tahap berikutnya, isi tanggal mulai tahap, dan langsung simpan (BUG-13, BUG-18). */
     fun advance(o: Order) {
         if (o.cancelled || !o.dpPaid || o.step >= 8) return
         o.step++
@@ -261,53 +335,155 @@ object Repo {
             while (l.size < 8) l.add("")
             l[o.step - 1] = "Mulai " + today()
         }
+        changed(o)
+    }
+
+    /** Mobil sudah diterima pelanggan -> pesanan selesai, langsung disimpan (BUG-14, BUG-18). */
+    fun markDelivered(o: Order) {
+        o.delivered = true
+        changed(o)
     }
 
     private fun daysFromNow(n: Int): String =
         SimpleDateFormat("d MMM yyyy", ID_LOCALE).format(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, n) }.time)
 }
 
+/**
+ * Manajemen sesi + akun terdaftar.
+ *
+ * - Akun disimpan per-UID (email, nama, HP, alamat, role, salt + hash PBKDF2 kata sandi).
+ * - Profil dibaca dari akun yang sedang masuk, jadi tidak bocor ke akun lain (BUG-03).
+ * - Login wajib cocok dengan akun terdaftar (BUG-01).
+ */
 object Session {
+    private const val ROLE_ADMIN = "admin"
+    private const val ROLE_CUSTOMER = "customer"
+
     private fun p(c: Context) = c.getSharedPreferences("vertue", Context.MODE_PRIVATE)
+    private fun accPrefs(c: Context) = c.getSharedPreferences("vertue_accounts", Context.MODE_PRIVATE)
 
-    fun isLoggedIn(c: Context) = p(c).getBoolean("in", false)
+    // ---------------- penyimpanan akun ----------------
 
-    /** Login memakai email. Nomor HP diisi pengguna sendiri lewat menu Pengaturan. */
-    fun login(c: Context, email: String) {
-        p(c).edit().putBoolean("in", true).putString("email", email).apply()
-        uid(c)
+    private fun readAccounts(c: Context): JSONObject =
+        try { JSONObject(accPrefs(c).getString("accounts", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    private fun writeAccounts(c: Context, all: JSONObject) {
+        accPrefs(c).edit().putString("accounts", all.toString()).apply()
     }
 
-    fun logout(c: Context) = p(c).edit().putBoolean("in", false).apply()
+    private fun normEmail(email: String) = email.trim().lowercase(Locale.ROOT)
 
-    // Versi lama menyimpan email di kunci "phone"; dibaca ulang supaya data lama tidak hilang.
-    private fun legacy(c: Context): String = p(c).getString("phone", "") ?: ""
-
-    fun email(c: Context): String =
-        p(c).getString("email", null) ?: legacy(c).takeIf { "@" in it } ?: ""
-
-    fun phone(c: Context): String = legacy(c).takeIf { "@" !in it } ?: ""
-
-    fun name(c: Context): String = p(c).getString("name", "Arief Muhammad") ?: "Arief Muhammad"
-
-    fun address(c: Context): String = p(c).getString("address", "Pondok Indah, Jakarta Selatan") ?: ""
-
-    /** ID tetap untuk nama file foto profil, tidak ikut berubah saat email/nomor HP diganti. */
-    fun uid(c: Context): String {
-        p(c).getString("uid", null)?.let { return it }
-        val v = email(c).filter { it.isLetterOrDigit() }.ifEmpty { "default" }
-        p(c).edit().putString("uid", v).apply()
-        return v
+    private fun findUidByEmail(all: JSONObject, email: String): String? {
+        val e = normEmail(email)
+        val keys = all.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (all.getJSONObject(k).optString("email") == e) return k
+        }
+        return null
     }
 
-    fun saveProfile(c: Context, name: String, email: String, phone: String, address: String) {
-        uid(c) // kunci dulu sebelum email berubah
-        p(c).edit()
-            .putString("name", name)
-            .putString("email", email)
-            .putString("phone", phone)
-            .putString("address", address)
-            .apply()
+    private fun hashPassword(password: String, salt: ByteArray): String {
+        val spec = PBEKeySpec(password.toCharArray(), salt, 10_000, 256)
+        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    private fun newAccount(email: String, name: String, password: String, role: String): JSONObject {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        return JSONObject()
+            .put("email", normEmail(email))
+            .put("name", name.trim())
+            .put("phone", "")
+            .put("address", "") // BUG-20: tidak ada alamat default
+            .put("role", role)
+            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("hash", hashPassword(password, salt))
+    }
+
+    private fun newUid() = "u" + UUID.randomUUID().toString().replace("-", "").take(10)
+
+    /** Pastikan akun demo admin ada. */
+    private fun ensureAdmin(c: Context) {
+        val all = readAccounts(c)
+        if (findUidByEmail(all, DEMO_ADMIN_EMAIL) != null) return
+        all.put(newUid(), newAccount(DEMO_ADMIN_EMAIL, "Admin Workshop", DEMO_ADMIN_PASSWORD, ROLE_ADMIN))
+        writeAccounts(c, all)
+    }
+
+    // ---------------- sesi ----------------
+
+    private fun currentUid(c: Context): String = p(c).getString("uid", "") ?: ""
+
+    private fun currentAccount(c: Context): JSONObject? {
+        val uid = currentUid(c)
+        if (uid.isEmpty()) return null
+        return readAccounts(c).optJSONObject(uid)
+    }
+
+    private fun startSession(c: Context, uid: String) {
+        p(c).edit().putBoolean("in", true).putString("uid", uid).apply()
+    }
+
+    /** Sudah masuk DAN akunnya memang terdaftar. */
+    fun isLoggedIn(c: Context) = p(c).getBoolean("in", false) && currentAccount(c) != null
+
+    /** Daftar akun baru lalu langsung masuk. Mengembalikan false bila email sudah terdaftar. (BUG-01, BUG-02) */
+    fun register(c: Context, name: String, email: String, password: String): Boolean {
+        ensureAdmin(c)
+        val all = readAccounts(c)
+        if (findUidByEmail(all, email) != null) return false
+        val uid = newUid()
+        all.put(uid, newAccount(email, name, password, ROLE_CUSTOMER))
+        writeAccounts(c, all)
+        startSession(c, uid)
+        return true
+    }
+
+    /** Verifikasi email + kata sandi terhadap akun terdaftar; sesi baru dibuka hanya bila cocok. (BUG-01) */
+    fun authenticate(c: Context, email: String, password: String): Boolean {
+        ensureAdmin(c)
+        val all = readAccounts(c)
+        val uid = findUidByEmail(all, email) ?: return false
+        val acc = all.getJSONObject(uid)
+        val salt = Base64.decode(acc.getString("salt"), Base64.NO_WRAP)
+        val expected = acc.getString("hash").toByteArray()
+        val actual = hashPassword(password, salt).toByteArray()
+        if (!MessageDigest.isEqual(expected, actual)) return false
+        startSession(c, uid)
+        return true
+    }
+
+    /** Keluar: hapus identitas sesi. Data profil tetap milik akunnya, tidak ikut akun berikutnya. (BUG-03) */
+    fun logout(c: Context) {
+        p(c).edit().putBoolean("in", false).remove("uid").apply()
+    }
+
+    fun email(c: Context): String = currentAccount(c)?.optString("email", "") ?: ""
+    fun phone(c: Context): String = currentAccount(c)?.optString("phone", "") ?: ""
+    fun name(c: Context): String = currentAccount(c)?.optString("name", "")?.ifBlank { "Pengguna" } ?: "Pengguna"
+    fun address(c: Context): String = currentAccount(c)?.optString("address", "") ?: ""
+
+    /** Role akun yang sedang masuk. (BUG-17) */
+    fun isAdmin(c: Context): Boolean = currentAccount(c)?.optString("role") == ROLE_ADMIN
+
+    /** ID tetap per akun, dipakai untuk nama file foto profil. */
+    fun uid(c: Context): String = currentUid(c).ifEmpty { "default" }
+
+    /** Mengembalikan false bila email baru sudah dipakai akun lain. */
+    fun saveProfile(c: Context, name: String, email: String, phone: String, address: String): Boolean {
+        val uid = currentUid(c)
+        val all = readAccounts(c)
+        val acc = all.optJSONObject(uid) ?: return false
+        val owner = findUidByEmail(all, email)
+        if (owner != null && owner != uid) return false
+        acc.put("name", name.trim())
+            .put("email", normEmail(email))
+            .put("phone", phone)
+            .put("address", address.trim())
+        all.put(uid, acc)
+        writeAccounts(c, all)
+        return true
     }
 
     fun notifOn(c: Context) = p(c).getBoolean("notif", true)
@@ -316,6 +492,11 @@ object Session {
 
 private val PHONE_REGEX = Regex("^(\\+62|62|0)8[0-9]{8,12}$")
 fun isValidPhone(s: String) = PHONE_REGEX.matches(s)
+
+/** Satu aturan nama untuk Registrasi, Pengaturan Akun, dan Buat Pesanan (BUG-04). */
+private val NAME_REGEX = Regex("^\\p{L}[\\p{L} .'-]{2,49}$")
+const val NAME_RULE_MSG = "Nama 3-50 karakter, hanya huruf, spasi, titik, apostrof, atau strip"
+fun isValidName(s: String) = NAME_REGEX.matches(s.trim())
 
 fun Long.rp(): String = "Rp" + "%,d".format(Locale("id", "ID"), this)
 

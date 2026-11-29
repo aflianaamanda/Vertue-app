@@ -32,6 +32,8 @@ abstract class BaseActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.load(applicationContext)
+        DriverStore.load(applicationContext)
+        MontirStore.load(applicationContext)
         if (isTabScreen) disableTransitions()
     }
 
@@ -193,7 +195,7 @@ abstract class BaseActivity : AppCompatActivity() {
             .setTitle("Batalkan pesanan?")
             .setMessage("Pesanan #${o.id} akan dibatalkan.")
             .setPositiveButton("Batalkan") { _, _ ->
-                o.cancelled = true
+                Repo.cancel(o) // langsung disimpan + tercatat di riwayat notifikasi
                 toast("Pesanan dibatalkan")
                 onDone()
             }

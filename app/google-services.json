@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "880880823568",
+    "firebase_url": "https://vertue-tracking-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "vertue-tracking",
+    "storage_bucket": "vertue-tracking.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:880880823568:android:74e24f6c3ac56a69ad0995",
+        "android_client_info": {
+          "package_name": "id.ac.stmi.vertue"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD00pUzQXS1jmuBJMxjl0FwulqsXVgjv6E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

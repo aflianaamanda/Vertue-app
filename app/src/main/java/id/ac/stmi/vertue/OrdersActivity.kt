@@ -29,13 +29,15 @@ class OrdersActivity : BaseActivity() {
 
     /** 0 = Baru, 1 = Diproses, 2 = Selesai */
     private var tab = 0
-    private var autoPicked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_orders)
         setupBottomNav(R.id.nav_orders)
         applyTopInset(findViewById(R.id.layoutOrdersHeader))
+
+        // BUG-08: tab terakhir dipertahankan saat layar diputar
+        tab = savedInstanceState?.getInt("tab", 0) ?: 0
 
         listView = findViewById(R.id.listOrders)
         listView.adapter = adapter
@@ -46,24 +48,22 @@ class OrdersActivity : BaseActivity() {
             if (o.canPay) go(PaymentActivity::class.java, o.id) else go(TrackingActivity::class.java, o.id)
         }
 
-        findViewById<RadioGroup>(R.id.filterGroup).setOnCheckedChangeListener { _, id ->
+        val group = findViewById<RadioGroup>(R.id.filterGroup)
+        group.check(when (tab) { 1 -> R.id.chipProcessing; 2 -> R.id.chipDone; else -> R.id.chipNew })
+        group.setOnCheckedChangeListener { _, id ->
             tab = when (id) { R.id.chipProcessing -> 1; R.id.chipDone -> 2; else -> 0 }
             refresh()
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+    }
+
     override fun onResume() {
         super.onResume()
-        // Pertama kali dibuka: kalau tab "Baru" kosong, loncat ke tab yang ada isinya.
-        if (!autoPicked) {
-            autoPicked = true
-            val first = (0..2).firstOrNull { t -> Repo.orders.any { categoryOf(it) == t } }
-            if (first != null && first != tab) {
-                findViewById<RadioGroup>(R.id.filterGroup)
-                    .check(when (first) { 1 -> R.id.chipProcessing; 2 -> R.id.chipDone; else -> R.id.chipNew })
-                return
-            }
-        }
+        // Tab tidak lagi berpindah otomatis; tab kosong menampilkan keadaan kosong.
         refresh()
     }
 
@@ -152,10 +152,10 @@ class OrdersActivity : BaseActivity() {
                 else -> { primary.text = "Hubungi"; primary.setOnClickListener { showHelp() } }
             }
 
-            val cancelable = o.status != OrderStatus.COMPLETED && o.status != OrderStatus.CANCELLED
-            cancel.isEnabled = cancelable
-            cancel.alpha = if (cancelable) 1f else 0.35f
-            cancel.setOnClickListener { confirmCancel(o) { refresh() } }
+            // BUG-07: aturan yang sama dengan menu tekan-lama (o.canCancel)
+            cancel.isEnabled = o.canCancel
+            cancel.alpha = if (o.canCancel) 1f else 0.35f
+            cancel.setOnClickListener { if (o.canCancel) confirmCancel(o) { refresh() } }
 
             detail.setOnClickListener { go(TrackingActivity::class.java, o.id) }
             return v
