@@ -185,7 +185,7 @@ class LiveTrackingActivity : BaseActivity() {
         val map = findViewById<RouteMapView>(R.id.mapView)
         val tvStatus = findViewById<TextView>(R.id.tvLiveStatus)
 
-        map.setDriver(p.lat, p.lng)
+        map.setDriver(p.lat, p.lng, if (p.speedMs > 1f) p.bearing else -1f)
         val dLat = p.destLat
         val dLng = p.destLng
         if (dLat != null && dLng != null) {
@@ -197,6 +197,13 @@ class LiveTrackingActivity : BaseActivity() {
             findViewById<TextView>(R.id.tvEtaLabel).text = "Estimasi Tiba · ${Geo.formatDistance(meters)} lagi"
             findViewById<TextView>(R.id.tvEtaValue).text =
                 if (meters < 100f) "Sudah dekat" else "${at(minutes)} WIB"
+        } else {
+            // AUDIT BUG-15: alamat gagal di-geocode / offline -> koordinat tujuan null.
+            // Jangan menggantung di "Menghitung…": tampilkan posisi driver + status perjalanan aktif.
+            map.clearDestination()
+            findViewById<TextView>(R.id.tvEtaLabel).text = "Perjalanan Berlangsung"
+            findViewById<TextView>(R.id.tvEtaValue).text =
+                if (p.active) "Driver dalam perjalanan" else "Driver telah tiba"
         }
 
         val stale = TrackingRepo.serverNow() - p.ts > 45_000L

@@ -97,10 +97,16 @@ object DriverFeed {
     fun alerts(driverId: String): List<FeedItem> {
         val out = history(driverId, false)
         DriverStore.available().forEach { (o, k) ->
-            val where = if (k == TaskKind.PICKUP) "Jemput di" else "Antar ke"
+            val isReturn = k == TaskKind.RETURN
+            val where = if (isReturn) "Antar ke" else "Jemput di"
+            // AUDIT BUG-19: waktu item = saat tiket benar-benar muncul (DP terkonfirmasi / pelunasan lunas),
+            // bukan createdAt order yang sudah lampau, sehingga tiket antar balik tampil paling atas.
+            val at = if (isReturn) o.deliveringAt.takeIf { it > 0L } ?: o.createdAt
+            else o.dpConfirmedAt.takeIf { it > 0L } ?: o.createdAt
+            val title = if (isReturn) "Tiket antar balik baru: mobil siap diantar" else "Order jemput baru menunggu driver"
             out.add(
                 FeedItem(
-                    o.createdAt, FeedKind.NEW, "Order ${k.label.lowercase()} baru menunggu driver", stamp(o.createdAt),
+                    at, FeedKind.NEW, title, stamp(at),
                     body = "#${o.id} · ${o.title}. $where: ${o.pickupAddress.ifBlank { "-" }}",
                     key = "new_${o.id}_${k.name}"
                 )

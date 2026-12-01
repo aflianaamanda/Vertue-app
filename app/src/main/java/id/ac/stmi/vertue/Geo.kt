@@ -17,11 +17,12 @@ const val WORKSHOP_LNG = 106.8726673
 
 object Geo {
     /**
-     * true  = tombol "Sudah sampai di workshop" selalu aktif (enak untuk testing di rumah).
+     * true  = tombol "Sudah sampai di workshop" selalu aktif (hanya untuk testing sementara).
      * false = tombol hanya aktif kalau GPS driver sudah dalam radius [ARRIVE_RADIUS_M] dari workshop.
-     * UBAH KE false SEBELUM DIRILIS.
+     * AUDIT BUG-13: default false. Untuk uji di rumah, pakai lokasi palsu (mock location) di emulator,
+     * jangan mengubah flag ini menjadi true pada build yang diserahkan.
      */
-    const val DEMO_MODE = true
+    const val DEMO_MODE = false
 
     const val ARRIVE_RADIUS_M = 150f
 

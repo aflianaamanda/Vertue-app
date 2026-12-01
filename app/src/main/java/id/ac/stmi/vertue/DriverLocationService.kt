@@ -56,9 +56,11 @@ class DriverLocationService : Service() {
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val loc = result.lastLocation ?: return
-            LocationBus.emit(loc)
-            orderId?.let { TrackingRepo.push(it, loc) }
+            // Proses semua titik yang masuk (bukan hanya yang terakhir) supaya tidak ada gerakan yang terlewat
+            for (loc in result.locations) {
+                LocationBus.emit(loc)
+                orderId?.let { TrackingRepo.push(it, loc) }
+            }
         }
     }
 
@@ -100,9 +102,11 @@ class DriverLocationService : Service() {
             st?.name.orEmpty(), st?.phone.orEmpty(), st?.plate.orEmpty()
         )
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
-            .setMinUpdateIntervalMillis(2000L)
-            .setMinUpdateDistanceMeters(5f)
+        // Real-time: update tiap ~1 detik, tanpa batas jarak minimum (gerakan sekecil apa pun ikut terkirim)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+            .setMinUpdateIntervalMillis(500L)
+            .setMinUpdateDistanceMeters(0f)
+            .setWaitForAccurateLocation(false)
             .build()
         client.requestLocationUpdates(request, callback, Looper.getMainLooper())
 

@@ -45,6 +45,7 @@ class DriverTaskActivity : BaseActivity() {
         val key = pendingKey
         val path = pendingPath
         if (ok && key != null && path != null && ::task.isInitialized) {
+            PhotoUtil.compressInPlace(path) // maks 1280 px, JPEG 85% (hemat penyimpanan)
             DriverStore.setPhoto(task, key, path)
             renderPhotos()
             renderActions()
@@ -299,8 +300,19 @@ class DriverTaskActivity : BaseActivity() {
         primary.isEnabled = ready
         primary.alpha = if (ready) 1f else 0.45f
 
-        // Fitur "gagal jemput" dihapus: kalau customer membatalkan, tugas berakhir otomatis (lihat onResume)
-        findViewById<View>(R.id.btnSecondary).visibility = View.GONE
+        // Fitur "gagal jemput" dihapus (customer membatalkan -> tugas berakhir otomatis, lihat onResume).
+        // Tombol sekunder dipakai untuk menghubungi customer (AUDIT BUG-14: nomor HP asli dari pesanan).
+        val call = findViewById<Button>(R.id.btnSecondary)
+        call.visibility = if (task.isActive) View.VISIBLE else View.GONE
+        call.text = "Hubungi customer"
+        call.setOnClickListener { callCustomer() }
+    }
+
+    /** Telepon customer memakai nomor HP yang diisi saat memesan. */
+    private fun callCustomer() {
+        val phone = DriverStore.customerPhone(order)
+        DriverStore.addCall(task)
+        openSafe(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")))
     }
 
     private fun onPrimary() {

@@ -59,6 +59,46 @@ object PhotoUtil {
         }
     }
 
+    /**
+     * AUDIT BUG-18: kompres foto hasil kamera SEGERA setelah diambil.
+     * Foto di [path] diperkecil (sisi terpanjang maks [maxPx]), rotasi EXIF diterapkan, lalu ditimpa
+     * sebagai JPEG berkualitas [quality]. Mengembalikan false bila berkas tidak bisa dibaca.
+     */
+    fun compressInPlace(path: String, maxPx: Int = 1280, quality: Int = 85): Boolean {
+        return try {
+            val file = File(path)
+            if (!file.exists()) return false
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+            var bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return false
+
+            val deg = try {
+                rotationOf(ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
+            } catch (e: Exception) {
+                0f
+            }
+            if (deg != 0f) {
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+            }
+
+            val longest = maxOf(bmp.width, bmp.height)
+            if (longest > maxPx) {
+                val ratio = maxPx.toFloat() / longest
+                bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true)
+            }
+            FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, quality, out) }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     fun loadAvatar(file: File): Bitmap? =
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
 

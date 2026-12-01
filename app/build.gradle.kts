@@ -32,4 +32,7 @@ dependencies {
     implementation("com.google.firebase:firebase-database")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    // Verifikasi hash bcrypt (login petugas memakai sandi dari database web Laravel)
+    implementation("at.favre.lib:bcrypt:0.10.2")
 }

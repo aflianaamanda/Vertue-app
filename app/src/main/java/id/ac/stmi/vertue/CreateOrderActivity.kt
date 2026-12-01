@@ -96,6 +96,9 @@ class CreateOrderActivity : BaseActivity() {
                     showHelp()
                 }
                 pickedDate.isEmpty() -> toast("Pilih tanggal antar mobil")
+                // AUDIT BUG-07: tanggal hari ini + slot jam yang sudah lewat ditolak
+                isSlotPassed(sp.selectedItem.toString()) ->
+                    toast("Jam ${sp.selectedItem} hari ini sudah terlewat. Pilih jam berikutnya atau tanggal lain.")
                 !findViewById<CheckBox>(R.id.cbTerms).isChecked -> toast("Setujui syarat & ketentuan dulu")
                 else -> {
                     val pickup = findViewById<CheckBox>(R.id.cbPickup).isChecked
@@ -129,7 +132,9 @@ class CreateOrderActivity : BaseActivity() {
                         pickupAddress = if (pickup) addr else "",
                         carModel = car,
                         plate = plate,
-                        estimateRange = range
+                        estimateRange = range,
+                        customerPhone = StaffStore.normPhone(phone), // AUDIT BUG-14: nomor HP pelanggan disimpan di Order
+                        customerUid = Session.uid(this) // pemilik pesanan, dipakai sinkronisasi cloud
                     )
                     Repo.addOrder(o)
                     go(PaymentActivity::class.java, o.id)
@@ -137,6 +142,18 @@ class CreateOrderActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * AUDIT BUG-07: true bila tanggal terpilih adalah hari ini dan jam slot (mis. "09.00 WIB")
+     * sudah tidak di masa depan menurut jam sistem saat ini.
+     */
+    private fun isSlotPassed(slot: String): Boolean {
+        if (pickedDate != Repo.today()) return false
+        val hour = slot.substringBefore('.').trim().toIntOrNull() ?: return false
+        val now = Calendar.getInstance()
+        val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        return hour * 60 <= nowMinutes
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

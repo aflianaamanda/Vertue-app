@@ -3,11 +3,14 @@ package id.ac.stmi.vertue
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -16,6 +19,7 @@ import java.util.Locale
 class DriverHomeActivity : DriverBaseActivity() {
 
     private var ready = false
+    private lateinit var ivHomeAvatar: ImageView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +28,7 @@ class DriverHomeActivity : DriverBaseActivity() {
         setContentView(R.layout.activity_driver_home)
         applyTopInset(findViewById(R.id.layoutDriverHeader))
         setupDriverNav(R.id.dnav_home)
+        setupHomeAvatar()
 
         findViewById<View>(R.id.btnBell).setOnClickListener { openTab(DriverAlertsActivity::class.java) }
         findViewById<View>(R.id.avatarBox).setOnClickListener { openTab(DriverProfileActivity::class.java) }
@@ -43,6 +48,38 @@ class DriverHomeActivity : DriverBaseActivity() {
     override fun onResume() {
         super.onResume()
         if (ready) render()
+    }
+
+    override fun onRemoteDataChanged() {
+        if (ready) render()
+    }
+
+    /** AUDIT BUG-16: lingkaran avatar di header memuat foto profil (sama seperti Beranda Montir). */
+    private fun setupHomeAvatar() {
+        val avatarBox = findViewById<FrameLayout>(R.id.avatarBox)
+        ivHomeAvatar = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundResource(R.drawable.bg_avatar_navy)
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        avatarBox.addView(ivHomeAvatar)
+    }
+
+    private fun bindHomeAvatar(s: Staff) {
+        val tvAvatar = findViewById<TextView>(R.id.tvAvatar)
+        val bitmap = PhotoUtil.loadAvatar(File(filesDir, "profile_staff_${s.id}.jpg"))
+        if (bitmap != null) {
+            ivHomeAvatar.setImageBitmap(bitmap)
+            ivHomeAvatar.visibility = View.VISIBLE
+            tvAvatar.visibility = View.GONE
+        } else {
+            ivHomeAvatar.setImageDrawable(null)
+            ivHomeAvatar.visibility = View.GONE
+            tvAvatar.text = s.name.take(1).uppercase()
+            tvAvatar.visibility = View.VISIBLE
+        }
     }
 
     private fun bindQa(id: Int, icon: Int, tint: Int, label: String, onClick: () -> Unit) {
@@ -85,7 +122,7 @@ class DriverHomeActivity : DriverBaseActivity() {
         findViewById<TextView>(R.id.tvGreeting).text = "Selamat $part, ${s.name.substringBefore(' ')}"
         findViewById<TextView>(R.id.tvDate).text =
             SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id", "ID")).format(Date())
-        findViewById<TextView>(R.id.tvAvatar).text = s.name.take(1).uppercase()
+        bindHomeAvatar(s)
 
         val avail = DriverStore.available().size
         findViewById<TextView>(R.id.statAvail).text = avail.toString().padStart(2, '0')

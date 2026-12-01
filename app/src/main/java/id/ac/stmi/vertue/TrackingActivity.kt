@@ -57,6 +57,10 @@ class TrackingActivity : BaseActivity() {
         bind()
     }
 
+    override fun onRemoteDataChanged() {
+        bind()
+    }
+
     override fun onStop() {
         stopObserve?.invoke()
         stopObserve = null
@@ -287,7 +291,9 @@ class TrackingActivity : BaseActivity() {
     private fun bindDriverPhotos(row: View, o: Order) {
         val task = DriverStore.find(o.id, TaskKind.PICKUP)
         val shown = PHOTO_SLOTS.mapNotNull { (key, label) ->
-            task?.photos?.get(key)?.takeIf { File(it).exists() }?.let { label to it }
+            val path = task?.photos?.get(key)?.takeIf { File(it).exists() }
+                ?: PhotoSync.driverPhoto(o.id, key) // foto dari HP driver (via Firebase)
+            path?.let { label to it }
         }
         fillPhotos(
             row.findViewById(R.id.driverPhotosWrap),
@@ -300,7 +306,8 @@ class TrackingActivity : BaseActivity() {
     /** Foto proses dari montir: langsung tampil di tahapnya begitu diunggah (tahap 3-7). */
     private fun bindMontirPhotos(row: View, o: Order, step: Int) {
         val log = MontirStore.log(o.id, step)
-        val paths = log?.photos?.filter { File(it).exists() }.orEmpty()
+        // foto di HP ini + foto dari HP montir (via Firebase)
+        val paths = log?.photos?.filter { File(it).exists() }.orEmpty() + PhotoSync.montirPhotos(o.id, step)
         if (paths.isNotEmpty()) {
             val time = SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")).format(Date(File(paths.last()).lastModified()))
             row.findViewById<TextView>(R.id.tvPhotosLabel).text =

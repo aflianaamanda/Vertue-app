@@ -73,7 +73,22 @@ data class Order(
     /** Rentang harga katalog (estimasi). Kosong = harga pasti. (BUG-11) */
     val estimateRange: String = "",
     /** Alasan penolakan bukti transfer dari admin. (BUG-18) */
-    var rejectReason: String = ""
+    var rejectReason: String = "",
+    /** Nomor HP pelanggan (format 62xxx) yang diisi di formulir pesanan. (AUDIT BUG-14) */
+    val customerPhone: String = "",
+    /** ID montir penanggung jawab (klaim eksklusif). Kosong = belum diklaim. (AUDIT BUG-17) */
+    var assignedMontirId: String = "",
+    /** Rating bintang 1-5 (0 = belum dinilai), tag, dan teks ulasan pelanggan. (AUDIT BUG-12) */
+    var rating: Int = 0,
+    var reviewTags: List<String> = emptyList(),
+    var reviewText: String = "",
+    /** Waktu DP terkonfirmasi & waktu tiket antar balik muncul, untuk urutan notifikasi driver. (AUDIT BUG-19) */
+    var dpConfirmedAt: Long = 0L,
+    var deliveringAt: Long = 0L,
+    /** UID akun pelanggan pemilik pesanan; kosong = data demo lokal (tidak disinkronkan). */
+    var customerUid: String = "",
+    /** Waktu perubahan terakhir (ms), dipakai CloudSync untuk menentukan data terbaru. */
+    var updatedAt: Long = 0L
 ) {
     val dp: Long get() = total / 2
     val dpPaid: Boolean get() = dpStatus == PaymentStatus.CONFIRMED
@@ -100,7 +115,14 @@ data class Order(
 
     val inProgress: Boolean get() = status == OrderStatus.IN_PROGRESS
     val canPay: Boolean get() = status in listOf(OrderStatus.WAITING_DP, OrderStatus.DP_REJECTED, OrderStatus.READY, OrderStatus.FINAL_REJECTED)
-    val canCancel: Boolean get() = status == OrderStatus.WAITING_DP || status == OrderStatus.DP_REJECTED
+    /**
+     * AUDIT BUG-08: tidak bisa dibatalkan sepihak begitu driver sudah ditugaskan menjemput.
+     * Selain status pembayaran, cek juga o.driver dan tugas PICKUP di DriverStore.
+     */
+    val canCancel: Boolean
+        get() = (status == OrderStatus.WAITING_DP || status == OrderStatus.DP_REJECTED) &&
+                driver == null &&
+                DriverStore.find(id, TaskKind.PICKUP) == null
     val progress: Int get() = when { !dpPaid -> 0; done -> 100; else -> step * 100 / 8 }
     val statusLabel: String get() = if (status == OrderStatus.IN_PROGRESS) Repo.shortSteps[step - 1] else status.label
 
@@ -144,7 +166,8 @@ object Repo {
                 "10 Okt 2026, 09.15", "12 Okt 2026, 10.40", "13 Okt 2026, 14.00", "14 Okt 2026, 11.30",
                 "Dimulai 15 Okt 2026 · Teknisi: Eric", "Estimasi 18 Okt 2026", "Estimasi 19 Okt 2026", "Estimasi 20 Okt 2026"
             ),
-            carModel = "Sedan", plate = "B 1234 XYZ", isPickup = true, pickupAddress = "Pondok Indah, Jakarta Selatan", driver = drivers[0]
+            carModel = "Sedan", plate = "B 1234 XYZ", isPickup = true, pickupAddress = "Pondok Indah, Jakarta Selatan", driver = drivers[0],
+            assignedMontirId = "MTR-001" // Teknisi: Eric (AUDIT BUG-17)
         ),
         Order(id = "ORD-4024", title = "Setir Lapis Kulit", total = 950_000, created = "14 Okt 2026"),
         Order(
@@ -164,7 +187,8 @@ object Repo {
     }
 
     private var counter = 4025
-    fun nextId() = "ORD-${counter++}"
+    /** ID unik antar-HP (berbasis waktu) supaya dua HP tidak membuat ID yang sama di Firebase. */
+    fun nextId(): String = "ORD-${System.currentTimeMillis() / 1000 - 1_700_000_000L}"
     fun find(id: String?) = orders.firstOrNull { it.id == id }
 
     private var loaded = false
@@ -185,11 +209,18 @@ object Repo {
             orders.clear()
             orders.addAll(list)
             counter = root.getInt("counter")
+            list.forEach { CloudSync.markSynced(it) } // data lama dianggap sudah sinkron; hanya perubahan baru yang dikirim
         } catch (e: Exception) {
         }
     }
 
     fun save(c: Context) {
+        val changed = CloudSync.stamp(orders) // beri updatedAt pada pesanan yang berubah
+        saveLocal(c)
+        CloudSync.push(changed)
+    }
+
+    private fun saveLocal(c: Context) {
         val arr = JSONArray()
         orders.forEach { arr.put(orderToJson(it)) }
         val root = JSONObject().put("counter", counter).put("orders", arr)
@@ -207,7 +238,7 @@ object Repo {
         persist()
     }
 
-    private fun orderToJson(o: Order): JSONObject = JSONObject()
+    internal fun orderToJson(o: Order): JSONObject = JSONObject()
         .put("id", o.id)
         .put("title", o.title)
         .put("total", o.total)
@@ -231,12 +262,24 @@ object Repo {
         .put("priceConfirmed", o.priceConfirmed)
         .put("estimateRange", o.estimateRange)
         .put("rejectReason", o.rejectReason)
+        .put("customerPhone", o.customerPhone)
+        .put("assignedMontirId", o.assignedMontirId)
+        .put("rating", o.rating)
+        .put("reviewTags", JSONArray(o.reviewTags))
+        .put("reviewText", o.reviewText)
+        .put("dpConfirmedAt", o.dpConfirmedAt)
+        .put("deliveringAt", o.deliveringAt)
+        .put("customerUid", o.customerUid)
+        .put("updatedAt", o.updatedAt)
 
-    private fun orderFromJson(j: JSONObject): Order {
+    internal fun orderFromJson(j: JSONObject): Order {
         val infoArr = j.optJSONArray("info")
         val info = mutableListOf<String>()
         if (infoArr != null) for (i in 0 until infoArr.length()) info.add(infoArr.getString(i))
         val d = j.optJSONObject("driver")
+        val tagArr = j.optJSONArray("reviewTags")
+        val tags = mutableListOf<String>()
+        if (tagArr != null) for (i in 0 until tagArr.length()) tags.add(tagArr.getString(i))
         val note = j.optString("note", "")
         // Data lama: rentang harga disimpan di dalam catatan.
         val range = j.optString("estimateRange", "").ifBlank {
@@ -265,8 +308,31 @@ object Repo {
             finalProof = if (j.has("finalProof") && !j.isNull("finalProof")) j.getString("finalProof") else null,
             priceConfirmed = j.optBoolean("priceConfirmed", false),
             estimateRange = range,
-            rejectReason = j.optString("rejectReason", "")
+            rejectReason = j.optString("rejectReason", ""),
+            customerPhone = j.optString("customerPhone", ""),
+            assignedMontirId = j.optString("assignedMontirId", ""),
+            rating = j.optInt("rating", 0),
+            reviewTags = tags,
+            reviewText = j.optString("reviewText", ""),
+            dpConfirmedAt = j.optLong("dpConfirmedAt", 0L),
+            deliveringAt = j.optLong("deliveringAt", 0L),
+            customerUid = j.optString("customerUid", ""),
+            updatedAt = j.optLong("updatedAt", 0L)
         )
+    }
+
+    /**
+     * Gabungkan satu pesanan dari Firebase. Remote menang hanya bila updatedAt-nya lebih baru.
+     * Mengembalikan true bila data lokal berubah.
+     */
+    fun mergeRemote(c: Context, j: JSONObject): Boolean {
+        val remote = try { orderFromJson(j) } catch (e: Exception) { return false }
+        val idx = orders.indexOfFirst { it.id == remote.id }
+        if (idx >= 0 && orders[idx].updatedAt >= remote.updatedAt) return false
+        if (idx >= 0) orders[idx] = remote else orders.add(0, remote)
+        CloudSync.markSynced(remote)
+        saveLocal(c) // simpan lokal saja, JANGAN dikirim balik
+        return true
     }
 
     fun active() = orders.firstOrNull {
@@ -299,11 +365,14 @@ object Repo {
     fun confirmPayment(o: Order, final: Boolean, ok: Boolean, reason: String = "") {
         if (final) {
             o.finalStatus = if (ok) PaymentStatus.CONFIRMED else PaymentStatus.REJECTED
+            // AUDIT BUG-19: catat kapan tiket antar balik muncul supaya tampil paling atas di alert Driver
+            if (ok && o.isPickup) o.deliveringAt = System.currentTimeMillis()
         } else {
             o.dpStatus = if (ok) PaymentStatus.CONFIRMED else PaymentStatus.REJECTED
             if (ok) {
                 o.step = 1
                 o.estimate = daysFromNow(14)
+                o.dpConfirmedAt = System.currentTimeMillis()
             }
         }
         o.rejectReason = if (ok) "" else reason.trim()
@@ -315,7 +384,13 @@ object Repo {
         persist()
     }
 
-    fun submitProof(o: Order, isFinal: Boolean, proof: String) {
+    /**
+     * AUDIT BUG-11: tenggat 24 jam dicek ulang tepat saat bukti dikirim.
+     * Mengembalikan false (dan membatalkan order) bila tenggat sudah lewat; bukti TIDAK disimpan.
+     */
+    fun submitProof(o: Order, isFinal: Boolean, proof: String): Boolean {
+        expireOverdue()
+        if (o.cancelled) return false
         if (isFinal) {
             o.finalProof = proof
             o.finalStatus = PaymentStatus.VERIFYING
@@ -325,6 +400,17 @@ object Repo {
         }
         o.rejectReason = ""
         changed(o)
+        // Bukti transfer ikut dikirim ke Firebase supaya admin web bisa melihatnya saat verifikasi
+        PhotoSync.upload(o.id, if (isFinal) "final" else "dp", 0, "", proof)
+        return true
+    }
+
+    /** AUDIT BUG-12: rating & ulasan disimpan pada Order (ikut tersimpan di JSON Repo.orders). */
+    fun saveReview(o: Order, rating: Int, tags: List<String>, text: String) {
+        o.rating = rating.coerceIn(1, 5)
+        o.reviewTags = tags
+        o.reviewText = text.trim()
+        persist()
     }
 
     /** Pindah ke tahap berikutnya, isi tanggal mulai tahap, dan langsung simpan (BUG-13, BUG-18). */
@@ -437,6 +523,7 @@ object Session {
         all.put(uid, newAccount(email, name, password, ROLE_CUSTOMER))
         writeAccounts(c, all)
         startSession(c, uid)
+        CloudSync.pushCustomer(c)
         return true
     }
 
@@ -483,6 +570,7 @@ object Session {
             .put("address", address.trim())
         all.put(uid, acc)
         writeAccounts(c, all)
+        CloudSync.pushCustomer(c)
         return true
     }
 

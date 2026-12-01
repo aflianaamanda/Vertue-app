@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
 import android.location.Location
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.animation.LinearInterpolator
@@ -22,10 +23,12 @@ import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Peta OpenStreetMap sungguhan (tanpa API key).
- * - Marker driver bergerak halus mengikuti posisi GPS terbaru
+ * - Marker driver bergerak halus mengikuti posisi GPS terbaru, kamera ikut driver
+ * - Panah di marker menunjukkan arah hadap driver (bila sedang bergerak)
  * - Marker tujuan + garis antara driver dan tujuan
  * - [arrived] = true bila driver sudah dalam radius Geo.ARRIVE_RADIUS_M dari tujuan
  *
@@ -96,7 +99,7 @@ class RouteMapView @JvmOverloads constructor(
     }
 
     private val driverMarker = Marker(map).apply {
-        setIcon(BitmapDrawable(resources, vehicleBitmap()))
+        setIcon(BitmapDrawable(resources, vehicleBitmap(-1f)))
         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
         setInfoWindow(null)
         isEnabled = false
@@ -108,9 +111,18 @@ class RouteMapView @JvmOverloads constructor(
     private var destPos = GeoPoint(WORKSHOP_LAT, WORKSHOP_LNG)
     private var moveAnim: ValueAnimator? = null
     private var fitted = false
-    private var touched = false
 
-    private val localListener: (Location) -> Unit = { setDriver(it.latitude, it.longitude) }
+    /** true = pengguna sedang menggeser/zoom peta, kamera berhenti mengikuti driver sementara. */
+    private var touched = false
+    private val resumeFollow = Runnable { touched = false }
+
+    private var lastUpdateAt = 0L
+    private var shownBearing = -1f
+
+    private val localListener: (Location) -> Unit = {
+        val b = if (it.hasBearing() && it.hasSpeed() && it.speed > 1f) it.bearing else -1f
+        setDriver(it.latitude, it.longitude, b)
+    }
 
     init {
         map.overlays.add(line)
@@ -125,9 +137,18 @@ class RouteMapView @JvmOverloads constructor(
     // API
     // ------------------------------------------------------------------
 
-    /** Posisi terbaru driver. Marker berpindah dengan animasi halus. */
-    fun setDriver(lat: Double, lng: Double) {
+    /**
+     * Posisi terbaru driver. Marker berpindah dengan animasi halus dan kamera ikut.
+     * [bearing] = arah hadap dalam derajat (0-360). Isi nilai negatif bila tidak diketahui.
+     */
+    fun setDriver(lat: Double, lng: Double, bearing: Float = -1f) {
         val to = GeoPoint(lat, lng)
+        updateArrow(bearing)
+
+        val now = SystemClock.elapsedRealtime()
+        val gap = if (lastUpdateAt == 0L) 1000L else now - lastUpdateAt
+        lastUpdateAt = now
+
         if (!hasDriver) {
             hasDriver = true
             driverPos = to
@@ -137,10 +158,25 @@ class RouteMapView @JvmOverloads constructor(
             refresh()
             return
         }
+
         moveAnim?.cancel()
         val from = driverPos
+        val jump = Geo.distance(from.latitude, from.longitude, lat, lng)
+
+        // Lompatan jauh (misalnya baru tersambung lagi): langsung pindah, jangan dianimasikan
+        if (jump > 300f) {
+            driverPos = to
+            driverMarker.setPosition(to)
+            updateLine()
+            checkArrival(to)
+            if (!touched && fitted && showRoute) map.controller.setCenter(to)
+            map.invalidate()
+            return
+        }
+
         moveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1500
+            // Durasi mengikuti jeda antar update supaya marker selalu bergerak dan tidak tertinggal
+            duration = gap.coerceIn(300L, 1500L)
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val f = it.animatedValue as Float
@@ -150,12 +186,12 @@ class RouteMapView @JvmOverloads constructor(
                 )
                 driverMarker.setPosition(driverPos)
                 updateLine()
+                if (!touched && fitted && showRoute) map.controller.setCenter(driverPos)
                 map.invalidate()
             }
             start()
         }
         checkArrival(to)
-        keepInView(to)
     }
 
     fun setDestination(lat: Double, lng: Double) {
@@ -177,6 +213,18 @@ class RouteMapView @JvmOverloads constructor(
     // ------------------------------------------------------------------
     // Internal
     // ------------------------------------------------------------------
+
+    /** Ganti ikon hanya bila arah berubah cukup besar. Bila driver berhenti, arah terakhir dipertahankan. */
+    private fun updateArrow(bearing: Float) {
+        if (bearing < 0f) return
+        if (shownBearing >= 0f) {
+            var d = abs(bearing - shownBearing)
+            if (d > 180f) d = 360f - d
+            if (d < 4f) return
+        }
+        shownBearing = bearing
+        driverMarker.setIcon(BitmapDrawable(resources, vehicleBitmap(bearing)))
+    }
 
     private fun setArrived(v: Boolean) {
         if (arrived == v) return
@@ -245,22 +293,19 @@ class RouteMapView @JvmOverloads constructor(
         fitted = true
     }
 
-    /** Kalau driver keluar dari area yang terlihat, zoom ulang. Tidak mengganggu bila pengguna sedang menggeser peta. */
-    private fun keepInView(p: GeoPoint) {
-        if (touched || !map.isLayoutOccurred()) return
-        if (!map.boundingBox.contains(p.latitude, p.longitude)) {
-            fitted = false
-            doFit()
-        }
-    }
-
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true) // supaya ScrollView tidak merebut gesture geser peta
+                removeCallbacks(resumeFollow)
+            }
             MotionEvent.ACTION_MOVE -> touched = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
+                // 10 detik setelah pengguna selesai menyentuh peta, kamera ikut driver lagi
+                removeCallbacks(resumeFollow)
+                postDelayed(resumeFollow, 10_000L)
+            }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -273,6 +318,7 @@ class RouteMapView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         LocationBus.remove(localListener)
+        removeCallbacks(resumeFollow)
         moveAnim?.cancel()
         map.onPause()
         super.onDetachedFromWindow()
@@ -282,7 +328,8 @@ class RouteMapView @JvmOverloads constructor(
     // Ikon marker (digambar kode, tanpa file drawable)
     // ------------------------------------------------------------------
 
-    private fun vehicleBitmap(): Bitmap {
+    /** Bulatan navy. [bearing] >= 0 -> panah emas menunjuk arah hadap; negatif -> titik emas biasa. */
+    private fun vehicleBitmap(bearing: Float): Bitmap {
         val s = (38 * dn).toInt()
         val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
@@ -293,7 +340,21 @@ class RouteMapView @JvmOverloads constructor(
         p.style = Paint.Style.STROKE; p.strokeWidth = 3 * dn; p.color = 0xFFFFFFFF.toInt()
         c.drawCircle(cx, cx, cx - 3 * dn, p)
         p.style = Paint.Style.FILL; p.color = gold
-        c.drawCircle(cx, cx, 6 * dn, p)
+        if (bearing >= 0f) {
+            c.save()
+            c.rotate(bearing, cx, cx)
+            val arrow = Path().apply {
+                moveTo(cx, cx - 10 * dn)
+                lineTo(cx + 6.5f * dn, cx + 7 * dn)
+                lineTo(cx, cx + 3 * dn)
+                lineTo(cx - 6.5f * dn, cx + 7 * dn)
+                close()
+            }
+            c.drawPath(arrow, p)
+            c.restore()
+        } else {
+            c.drawCircle(cx, cx, 6 * dn, p)
+        }
         return b
     }
 

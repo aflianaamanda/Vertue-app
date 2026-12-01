@@ -44,9 +44,11 @@ class InvoiceActivity : BaseActivity() {
         val btn = findViewById<Button>(R.id.btnRating)
         btn.visibility = if (o.status == OrderStatus.COMPLETED) View.VISIBLE else View.GONE
 
-        val sudahRating = getSharedPreferences("RatingPrefs", MODE_PRIVATE).contains("rating_${o.id}")
+        // AUDIT BUG-12: status rating dibaca dari Order (RatingPrefs hanya untuk data lama)
+        val sudahRating = o.rating > 0 ||
+                getSharedPreferences("RatingPrefs", MODE_PRIVATE).contains("rating_${o.id}")
         btn.text = if (sudahRating) "Lihat Rating & Ulasan" else "Beri Rating & Ulasan"
-        btn.setOnClickListener { go(activity_detail_selesai::class.java, o.id) }
+        btn.setOnClickListener { go(ActivityDetailSelesai::class.java, o.id) }
     }
 
     private fun bind() {

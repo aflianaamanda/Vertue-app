@@ -90,6 +90,12 @@ class MontirHomeActivity : MontirBaseActivity() {
         }
     }
 
+    override fun onRemoteDataChanged() {
+        if (ready) {
+            render()
+        }
+    }
+
     private fun setupHomeAvatar() {
         val avatarBox = findViewById<FrameLayout>(R.id.avatarBox)
 
@@ -181,7 +187,7 @@ class MontirHomeActivity : MontirBaseActivity() {
 
         bindHomeAvatar(s)
 
-        val jobs = MontirStore.jobs()
+        val jobs = MontirStore.jobs(s.id) // AUDIT BUG-17
 
         findViewById<TextView>(R.id.statWait).text =
             jobs.count {

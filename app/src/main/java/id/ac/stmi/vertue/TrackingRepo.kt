@@ -21,7 +21,9 @@ data class DriverPoint(
     val destLabel: String,
     val driverName: String,
     val driverPhone: String,
-    val driverPlate: String
+    val driverPlate: String,
+    val bearing: Float = 0f,   // arah hadap (derajat 0-360), untuk panah di marker
+    val accuracy: Float = 0f   // akurasi GPS dalam meter
 )
 
 /**
@@ -93,6 +95,8 @@ object TrackingRepo {
                 "lat" to loc.latitude,
                 "lng" to loc.longitude,
                 "speed" to (if (loc.hasSpeed()) loc.speed else 0f).toDouble(),
+                "bearing" to (if (loc.hasBearing()) loc.bearing else 0f).toDouble(),
+                "accuracy" to (if (loc.hasAccuracy()) loc.accuracy else 0f).toDouble(),
                 "ts" to ServerValue.TIMESTAMP
             )
         )
@@ -133,7 +137,9 @@ object TrackingRepo {
                         destLabel = s.child("destLabel").value as? String ?: "",
                         driverName = s.child("driverName").value as? String ?: "",
                         driverPhone = s.child("driverPhone").value as? String ?: "",
-                        driverPlate = s.child("driverPlate").value as? String ?: ""
+                        driverPlate = s.child("driverPlate").value as? String ?: "",
+                        bearing = (s.child("bearing").value as? Number)?.toFloat() ?: 0f,
+                        accuracy = (s.child("accuracy").value as? Number)?.toFloat() ?: 0f
                     )
                 )
             }

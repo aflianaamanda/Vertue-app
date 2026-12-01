@@ -49,6 +49,10 @@ class MainActivity : BaseActivity() {
         if (ready) bind()
     }
 
+    override fun onRemoteDataChanged() {
+        if (ready) bind()
+    }
+
     /** Foto profil di ikon bulat atas Beranda (sama dengan foto di halaman Profil). */
     private fun bindAvatar() {
         val iv = findViewById<ImageView>(R.id.ivAvatar) ?: return

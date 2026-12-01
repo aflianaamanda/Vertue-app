@@ -1,21 +1,26 @@
 package id.ac.stmi.vertue
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -33,6 +38,85 @@ class PaymentActivity : BaseActivity() {
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) handlePicked(uri)
+    }
+
+    // ------------------------------------------------------------------
+    // AUDIT TC-09 / TC-10 / TC-13: izin galeri (runtime permission) sebelum memilih bukti transfer
+    // ------------------------------------------------------------------
+
+    private val galleryPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (hasGalleryAccess()) openGallery() else showPermissionDenied()
+        }
+
+    /** Izin yang diminta: READ_MEDIA_IMAGES (Android 13+) atau READ_EXTERNAL_STORAGE (Android 12 ke bawah). */
+    private fun galleryPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        )
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    private fun isGranted(p: String) =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    /** Akses penuh, atau (Android 14+) akses sebagian foto yang dipilih pengguna. */
+    private fun hasGalleryAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= 34 ->
+            isGranted(Manifest.permission.READ_MEDIA_IMAGES) ||
+                    isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> isGranted(Manifest.permission.READ_MEDIA_IMAGES)
+        else -> isGranted(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    /** Dipanggil saat tombol upload ditekan: cek izin dulu, baru buka galeri. */
+    private fun requestGalleryThenOpen() {
+        if (hasGalleryAccess()) openGallery() else galleryPermLauncher.launch(galleryPermissions())
+    }
+
+    private fun openGallery() {
+        try {
+            picker.launch("image/*")
+        } catch (e: Exception) {
+            toast("Galeri tidak tersedia di perangkat ini")
+        }
+    }
+
+    /** Izin ditolak: aplikasi tidak crash, tampilkan penjelasan + opsi meminta ulang / buka Pengaturan. */
+    private fun showPermissionDenied() {
+        val canAskAgain = galleryPermissions().any { shouldShowRequestPermissionRationale(it) }
+        AlertDialog.Builder(this)
+            .setTitle("Izin galeri diperlukan")
+            .setMessage(
+                "Aplikasi membutuhkan akses galeri/foto untuk memilih bukti transfer " +
+                        (if (order.dpPaid) "pelunasan" else "DP") + " Anda. " +
+                        "Tanpa izin ini bukti pembayaran tidak dapat diunggah."
+            )
+            .setPositiveButton(if (canAskAgain) "Minta izin lagi" else "Buka Pengaturan") { _, _ ->
+                if (canAskAgain) galleryPermLauncher.launch(galleryPermissions()) else openAppSettings()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        } catch (e: Exception) {
+            toast("Buka Pengaturan > Aplikasi > Vertue untuk memberi izin")
+        }
+    }
+
+    /** AUDIT BUG-11: tenggat 24 jam terlewati -> pesanan dibatalkan otomatis, bukti tidak dikirim. */
+    private fun handleExpired() {
+        proofFile?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }?.delete()
+        proofFile = null
+        toast("Tenggat pembayaran 24 jam sudah lewat. Pesanan dibatalkan otomatis.")
+        finish()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,12 +171,21 @@ class PaymentActivity : BaseActivity() {
         findViewById<View>(R.id.tvAccount).setOnClickListener(copy)
 
         // Upload bukti
-        findViewById<View>(R.id.boxUpload).setOnClickListener { picker.launch("image/*") }
+        findViewById<View>(R.id.boxUpload).setOnClickListener { requestGalleryThenOpen() }
 
         // Kirim bukti
         findViewById<Button>(R.id.btnSend).setOnClickListener { btn ->
             // BUG-09: abaikan ketukan berikutnya selama pengiriman pertama diproses
             if (submitting) return@setOnClickListener
+
+            // AUDIT BUG-11: periksa tenggat TEPAT saat tombol ditekan (onResume tidak terpanggil bila layar
+            // dibiarkan terbuka melewati 24 jam)
+            Repo.expireOverdue()
+            if (order.cancelled) {
+                handleExpired()
+                return@setOnClickListener
+            }
+
             val f = proofFile
             if (f == null || !f.exists()) {
                 toast("Upload bukti transfer terlebih dahulu")
@@ -100,7 +193,10 @@ class PaymentActivity : BaseActivity() {
             }
             submitting = true
             btn.isEnabled = false
-            Repo.submitProof(order, order.dpPaid, f.absolutePath)
+            if (!Repo.submitProof(order, order.dpPaid, f.absolutePath)) {
+                handleExpired()
+                return@setOnClickListener
+            }
             Repo.save(applicationContext)
             showSuccessDialog()
         }
@@ -147,7 +243,9 @@ class PaymentActivity : BaseActivity() {
 
             // BUG-10: nama berkas unik (pakai timestamp) supaya bukti sebelumnya tidak tertimpa
             val dir = File(filesDir, "proofs").apply { mkdirs() }
-            val file = File(dir, "${order.id}_${if (order.dpPaid) "final" else "dp"}_${System.currentTimeMillis()}.jpg")
+            // Bukti DP dan pelunasan disimpan di berkas & kolom terpisah (Order.dpProof vs Order.finalProof) -> TC-13
+            val kind = if (order.dpPaid) "PELUNASAN" else "DP"
+            val file = File(dir, "BUKTI_${kind}_${order.id}_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             // Draf yang diganti sebelum dikirim tidak perlu disimpan; bukti yang sudah terkirim tidak disentuh
             proofFile?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }?.delete()

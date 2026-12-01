@@ -37,6 +37,8 @@ class MontirTaskActivity : MontirBaseActivity() {
         val s = staff
         if (path != null) {
             if (ok && s != null && ::order.isInitialized) {
+                // AUDIT BUG-18: kompres & resize segera setelah foto diambil (maks 1280 px, JPEG 85%)
+                PhotoUtil.compressInPlace(path, 1280, 85)
                 MontirStore.addPhoto(order, s, path)
                 toast("Foto terkirim ke pelanggan")
                 renderWork()
@@ -59,6 +61,14 @@ class MontirTaskActivity : MontirBaseActivity() {
             return
         }
         order = o
+
+        // AUDIT BUG-17: order yang sudah diklaim montir lain tidak bisa dibuka/dimajukan
+        val me = staff
+        if (me != null && !MontirStore.canHandle(o, me)) {
+            toast("Order ini sedang ditangani ${MontirStore.ownerName(o)}")
+            finish()
+            return
+        }
 
         setContentView(R.layout.activity_montir_task)
         applyTopInset(findViewById(R.id.layoutTaskHeader))
@@ -156,7 +166,9 @@ class MontirTaskActivity : MontirBaseActivity() {
         row.removeAllViews()
         var n = 0
         PHOTO_SLOTS.forEach { (key, label) ->
-            val path = photos?.get(key)?.takeIf { File(it).exists() } ?: return@forEach
+            val path = photos?.get(key)?.takeIf { File(it).exists() }
+                ?: PhotoSync.driverPhoto(order.id, key) // foto dari HP driver (via Firebase)
+                ?: return@forEach
             val bmp = PhotoUtil.thumb(path) ?: return@forEach
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL

@@ -7,7 +7,7 @@ import android.widget.EditText
 import android.widget.TextView
 
 /** Layar rating & ulasan setelah pesanan lunas. Semua kontrol selalu aktif dan bisa diubah ulang. */
-class activity_detail_selesai : BaseActivity() {
+class ActivityDetailSelesai : BaseActivity() {
 
     private var rating = 0
     private lateinit var orderId: String
@@ -22,6 +22,7 @@ class activity_detail_selesai : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail_selesai)
         setupHeader("Rating & Ulasan")
+        applyTopInset(findViewById<TextView>(R.id.headerTitle).parent as android.view.View)
 
         orderId = intent.getStringExtra("id") ?: run { finish(); return }
         val o = Repo.find(orderId)
@@ -36,12 +37,14 @@ class activity_detail_selesai : BaseActivity() {
 
         stars.forEachIndexed { i, s -> s.setOnClickListener { setRating(i + 1) } }
 
-        // Isi ulang kalau pernah memberi rating (bisa diubah lagi).
-        val prefs = getSharedPreferences("RatingPrefs", MODE_PRIVATE)
-        val saved = prefs.getInt("rating_$orderId", 0)
-        val savedTags = prefs.getStringSet("tags_$orderId", emptySet()) ?: emptySet()
+        // AUDIT BUG-12: rating & ulasan dibaca dari objek Order (bukan lagi RatingPrefs terpisah).
+        // Data lama di RatingPrefs (jika ada) ikut dibaca satu kali supaya tidak hilang.
+        val legacy = getSharedPreferences("RatingPrefs", MODE_PRIVATE)
+        val saved = o?.rating?.takeIf { it > 0 } ?: legacy.getInt("rating_$orderId", 0)
+        val savedTags: Set<String> = if (o != null && o.rating > 0) o.reviewTags.toSet()
+        else legacy.getStringSet("tags_$orderId", emptySet()) ?: emptySet()
         chips.forEach { it.isChecked = it.text.toString() in savedTags }
-        etReview.setText(prefs.getString("review_$orderId", ""))
+        etReview.setText(if (o != null && o.rating > 0) o.reviewText else legacy.getString("review_$orderId", ""))
         setRating(saved)
 
         val submit = findViewById<Button>(R.id.btnSubmitRating)
@@ -51,11 +54,18 @@ class activity_detail_selesai : BaseActivity() {
                 toast("Pilih jumlah bintang dulu")
                 return@setOnClickListener
             }
-            prefs.edit()
-                .putInt("rating_$orderId", rating)
-                .putStringSet("tags_$orderId", chips.filter { it.isChecked }.map { it.text.toString() }.toSet())
-                .putString("review_$orderId", etReview.text.toString().trim())
-                .apply()
+            val order = Repo.find(orderId)
+            if (order == null) {
+                toast("Pesanan tidak ditemukan")
+                return@setOnClickListener
+            }
+            // Simpan pada Order -> terbaca modul pesanan dan teragregasi di profil Driver/Montir
+            Repo.saveReview(
+                order,
+                rating,
+                chips.filter { it.isChecked }.map { it.text.toString() },
+                etReview.text.toString()
+            )
             toast("Rating terkirim")
             finish()
         }

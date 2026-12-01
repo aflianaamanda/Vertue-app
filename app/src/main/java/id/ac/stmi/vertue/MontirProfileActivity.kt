@@ -81,6 +81,15 @@ class MontirProfileActivity : MontirBaseActivity() {
         addRow(account, R.drawable.ic_person, "ID Petugas", value = s.id, chevron = false) { }
         addRow(account, R.drawable.ic_call, "Nomor HP", value = phone) { go(DriverSettingActivity::class.java) }
 
+        // AUDIT BUG-12: skor kinerja dari rating pelanggan
+        val rate = MontirStore.ratingSummary(s.id)
+        addRow(
+            account, R.drawable.ic_info, "Rating Pelanggan",
+            value = if (rate == null) "Belum ada"
+            else String.format(java.util.Locale("id", "ID"), "★ %.1f (%d ulasan)", rate.first, rate.second),
+            chevron = false
+        ) { }
+
         addRow(tasks, R.drawable.ic_notif_build, "Pekerjaan Berjalan") { openTab(MontirJobsActivity::class.java, "jobs") }
         addRow(tasks, R.drawable.ic_receipt, "Riwayat Pekerjaan") { openTab(MontirJobsActivity::class.java, "history") }
 

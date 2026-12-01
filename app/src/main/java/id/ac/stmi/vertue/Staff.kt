@@ -7,6 +7,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import at.favre.lib.crypto.bcrypt.BCrypt
 import org.json.JSONObject
 
 enum class StaffRole(val label: String) { DRIVER("Driver"), MONTIR("Montir") }
@@ -83,31 +84,143 @@ object StaffStore {
         return toStaff(key, j)
     }
 
-    /** Cocokkan ID + kata sandi. Mengembalikan data petugas bila cocok. */
+    // ------------------------------------------------------------------
+    // AUDIT BUG-01: pembatasan percobaan login (failedAttempts + lockoutUntil)
+    // Disimpan di SharedPreferences "vertue_staff" per ID petugas.
+    // ------------------------------------------------------------------
+
+    /** Batas gagal berturut-turut sebelum akun dikunci sementara. */
+    const val MAX_FAILED_ATTEMPTS = 5
+
+    /** Lama penguncian sementara (cooldown): 5 menit. */
+    const val LOCKOUT_MS = 5 * 60 * 1000L
+
+    private fun failKey(key: String) = "failedAttempts_$key"
+    private fun lockKey(key: String) = "lockoutUntil_$key"
+
+    /** Sisa waktu penguncian dalam milidetik (0 = tidak terkunci). */
+    fun lockRemainingMs(c: Context, id: String): Long {
+        val until = prefs(c).getLong(lockKey(normId(id)), 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    /** Jumlah gagal login yang sedang tercatat untuk ID ini. */
+    fun failedAttempts(c: Context, id: String): Int = prefs(c).getInt(failKey(normId(id)), 0)
+
+    private fun recordFailure(c: Context, key: String) {
+        val n = prefs(c).getInt(failKey(key), 0) + 1
+        val ed = prefs(c).edit()
+        if (n >= MAX_FAILED_ATTEMPTS) {
+            ed.putInt(failKey(key), 0)
+            ed.putLong(lockKey(key), System.currentTimeMillis() + LOCKOUT_MS)
+        } else {
+            ed.putInt(failKey(key), n)
+        }
+        ed.apply()
+    }
+
+    private fun clearFailures(c: Context, key: String) {
+        prefs(c).edit().remove(failKey(key)).remove(lockKey(key)).apply()
+    }
+
+    /**
+     * Cocokkan ID + kata sandi. Mengembalikan data petugas bila cocok.
+     * Selama akun terkunci (lockoutUntil) selalu null, walaupun kata sandi benar.
+     * Gagal berturut-turut dihitung per ID (termasuk ID yang tidak terdaftar, supaya tidak bisa
+     * dipakai menebak ID mana yang ada).
+     */
     fun authenticate(c: Context, id: String, password: String): Staff? {
         ensureSeed(c)
         val key = normId(id)
-        val j = read(c).optJSONObject(key) ?: return null
-        val salt = Base64.decode(j.getString("salt"), Base64.NO_WRAP)
-        val ok = MessageDigest.isEqual(j.getString("hash").toByteArray(), hash(password, salt).toByteArray())
-        return if (ok) toStaff(key, j) else null
+        if (lockRemainingMs(c, key) > 0L) return null
+
+        val j = read(c).optJSONObject(key)
+        if (j == null) {
+            recordFailure(c, key)
+            return null
+        }
+        val bc = j.optString("bcrypt", "")
+        val ok = if (bc.isNotEmpty()) {
+            // akun dari database web: hash bcrypt Laravel ($2y$), dicek dengan library bcrypt
+            try {
+                BCrypt.verifyer().verify(password.toCharArray(), bc.replace("\$2y\$", "\$2a\$")).verified
+            } catch (e: Exception) { false }
+        } else {
+            // akun demo lokal: PBKDF2
+            val salt = Base64.decode(j.getString("salt"), Base64.NO_WRAP)
+            MessageDigest.isEqual(j.getString("hash").toByteArray(), hash(password, salt).toByteArray())
+        }
+        return if (ok) {
+            clearFailures(c, key)
+            toStaff(key, j)
+        } else {
+            recordFailure(c, key)
+            null
+        }
     }
 
-    /** Lupa kata sandi: ID petugas + nomor HP terdaftar harus cocok. */
-    fun resetPassword(c: Context, id: String, phone: String, newPassword: String): Boolean {
+    // ------------------------------------------------------------------
+    // AUDIT BUG-02: reset sandi mandiri (hanya ID + nomor HP) DIHAPUS.
+    // Pemulihan sandi petugas hanya lewat Admin Workshop (AdminActivity), yang
+    // mengharuskan sesi admin aktif. Pemanggil WAJIB sudah memeriksa Session.isAdmin().
+    // ------------------------------------------------------------------
+
+    /**
+     * Terima daftar petugas dari Firebase (node staff/, ditulis web admin). Hanya DRIVER dan MONTIR.
+     * Data dari web menang atas data lokal; sandi memakai bcrypt dari database web.
+     */
+    fun mergeRemote(c: Context, remote: Map<*, *>) {
+        val all = read(c)
+        var changed = false
+        for ((k, v) in remote) {
+            val m = v as? Map<*, *> ?: continue
+            val role = (m["role"] as? String)?.uppercase(Locale.ROOT) ?: continue
+            if (role != "DRIVER" && role != "MONTIR") continue
+            val bcrypt = m["bcrypt"] as? String ?: continue
+            val key = normId(k.toString())
+            val j = JSONObject()
+                .put("name", m["name"] as? String ?: key)
+                .put("role", role)
+                .put("phone", normPhone(m["phone"] as? String ?: ""))
+                .put("plate", m["plate"] as? String ?: "")
+                .put("bcrypt", bcrypt)
+            if (all.optJSONObject(key)?.toString() != j.toString()) {
+                all.put(key, j)
+                changed = true
+            }
+        }
+        if (changed) write(c, all)
+    }
+
+    /** Semua petugas terdaftar (untuk daftar reset sandi di Panel Admin). */
+    fun all(c: Context): List<Staff> {
         ensureSeed(c)
+        val all = read(c)
+        val out = mutableListOf<Staff>()
+        val keys = all.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out.add(toStaff(k, all.getJSONObject(k)))
+        }
+        return out.sortedBy { it.id }
+    }
+
+    /** Admin mengatur sandi baru petugas (min. 6 karakter) dan membuka kunci akun. */
+    fun adminResetPassword(c: Context, id: String, newPassword: String): Boolean {
+        ensureSeed(c)
+        if (newPassword.length < 6) return false
         val all = read(c)
         val key = normId(id)
         val j = all.optJSONObject(key) ?: return false
-        val given = normPhone(phone)
-        if (given.isEmpty() || normPhone(j.optString("phone")) != given) return false
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         j.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
         j.put("hash", hash(newPassword, salt))
         all.put(key, j)
         write(c, all)
+        clearFailures(c, key)
         return true
     }
+
     /** Ubah data profil petugas. ID & peran tidak bisa diubah. */
     fun saveProfile(c: Context, id: String, name: String, phone: String, plate: String): Boolean {
         ensureSeed(c)

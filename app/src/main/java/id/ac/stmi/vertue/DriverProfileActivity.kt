@@ -92,6 +92,15 @@ class DriverProfileActivity : DriverBaseActivity() {
             go(DriverSettingActivity::class.java)
         }
 
+        // AUDIT BUG-12: skor kinerja dari rating pelanggan
+        val rate = DriverStore.ratingSummary(s.id)
+        addRow(
+            account, R.drawable.ic_info, "Rating Pelanggan",
+            value = if (rate == null) "Belum ada"
+            else String.format(java.util.Locale("id", "ID"), "★ %.1f (%d ulasan)", rate.first, rate.second),
+            chevron = false
+        ) { }
+
         addRow(tasks, R.drawable.ic_receipt, "Tugas Tersedia") { openTab(DriverTripsActivity::class.java, "available") }
         addRow(tasks, R.drawable.ic_receipt, "Riwayat Tugas") { openTab(DriverTripsActivity::class.java, "history") }
 

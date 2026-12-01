@@ -26,7 +26,8 @@ class StageLog(
     val teknisi: String,
     val startedAt: Long,
     var endedAt: Long = 0L,
-    val photos: MutableList<String> = mutableListOf()
+    val photos: MutableList<String> = mutableListOf(),
+    var updatedAt: Long = 0L
 ) {
     val isDone: Boolean
         get() = endedAt > 0L
@@ -56,14 +57,53 @@ object MontirStore {
             for (i in 0 until arr.length()) {
                 logs.add(fromJson(arr.getJSONObject(i)))
             }
+            logs.forEach { CloudSync.markSynced("stages", it, this::stageKey, this::remoteJson) } // data lama dianggap sudah sinkron
         } catch (e: Exception) {
             logs.clear()
         }
     }
 
+    private fun stageKey(l: StageLog) = "${l.orderId}_${l.step}"
+
+    /** Foto berupa path lokal HP, tidak ikut ke Firebase. */
+    private fun remoteJson(l: StageLog): JSONObject = toJson(l).apply { remove("photos") }
+
+    /** Gabungkan satu log tahap dari Firebase (updatedAt lebih baru menang). Foto lokal dipertahankan. */
+    @Synchronized
+    fun mergeRemote(c: Context, j: JSONObject): Boolean {
+        val remote = try {
+            val oid = j.getString("orderId")
+            val st = j.getInt("step")
+            val old = logs.firstOrNull { it.orderId == oid && it.step == st }
+            StageLog(
+                orderId = oid,
+                step = st,
+                montirId = j.getString("montirId"),
+                teknisi = j.optString("teknisi", ""),
+                startedAt = j.getLong("startedAt"),
+                endedAt = j.optLong("endedAt", 0L),
+                photos = old?.photos ?: mutableListOf(),
+                updatedAt = j.optLong("updatedAt", 0L)
+            )
+        } catch (e: Exception) { return false }
+        val idx = logs.indexOfFirst { it.orderId == remote.orderId && it.step == remote.step }
+        if (idx >= 0 && logs[idx].updatedAt >= remote.updatedAt) return false
+        if (idx >= 0) logs[idx] = remote else logs.add(remote)
+        CloudSync.markSynced("stages", remote, this::stageKey, this::remoteJson)
+        appCtx?.let { saveLocal(it) } // lokal saja, jangan dikirim balik
+        return true
+    }
+
     @Synchronized
     private fun persist() {
         val c = appCtx ?: return
+        val changed = CloudSync.stamp("stages", logs, this::stageKey, this::remoteJson) { l, ts -> l.updatedAt = ts }
+        saveLocal(c)
+        Repo.save(c)
+        CloudSync.push("stages", changed, this::stageKey, this::remoteJson)
+    }
+
+    private fun saveLocal(c: Context) {
         val arr = JSONArray()
 
         logs.forEach { item ->
@@ -76,8 +116,6 @@ object MontirStore {
         ).edit()
             .putString("logs", arr.toString())
             .apply()
-
-        Repo.save(c)
     }
 
     private fun toJson(l: StageLog): JSONObject {
@@ -89,6 +127,7 @@ object MontirStore {
             .put("startedAt", l.startedAt)
             .put("endedAt", l.endedAt)
             .put("photos", JSONArray(l.photos))
+            .put("updatedAt", l.updatedAt)
     }
 
     private fun fromJson(j: JSONObject): StageLog {
@@ -108,7 +147,8 @@ object MontirStore {
             teknisi = j.optString("teknisi", ""),
             startedAt = j.getLong("startedAt"),
             endedAt = j.optLong("endedAt", 0L),
-            photos = photos
+            photos = photos,
+            updatedAt = j.optLong("updatedAt", 0L)
         )
     }
 
@@ -204,8 +244,51 @@ object MontirStore {
         }
     }
 
-    fun jobs(): List<Pair<Order, JobState>> {
+    // ---------------- KLAIM EKSKLUSIF (AUDIT BUG-17) ----------------
+
+    /** true bila order belum diklaim siapa pun, atau sudah diklaim oleh montir ini. */
+    fun canHandle(o: Order, staff: Staff): Boolean {
+        return o.assignedMontirId.isBlank() || o.assignedMontirId == staff.id
+    }
+
+    /** Nama montir penanggung jawab (untuk pesan "sedang ditangani ..."). */
+    fun ownerName(o: Order): String {
+        val ctx = appCtx
+        val name = if (ctx != null) StaffStore.get(ctx, o.assignedMontirId)?.name else null
+        return name ?: o.assignedMontirId
+    }
+
+    /** Montir yang pertama bertindak pada order mengklaimnya; montir lain tidak bisa menimpa. */
+    private fun claim(o: Order, staff: Staff) {
+        if (o.assignedMontirId.isBlank()) {
+            o.assignedMontirId = staff.id
+        }
+    }
+
+    /** Rata-rata rating pelanggan untuk order yang pernah dikerjakan montir ini: (rata-rata, jumlah). (AUDIT BUG-12) */
+    fun ratingSummary(montirId: String): Pair<Double, Int>? {
+        val rated = logs
+            .filter { it.montirId == montirId }
+            .map { it.orderId }
+            .distinct()
+            .mapNotNull { Repo.find(it) }
+            .filter { it.rating > 0 }
+
+        if (rated.isEmpty()) return null
+        return rated.map { it.rating }.average() to rated.size
+    }
+
+    /**
+     * Daftar pekerjaan. Bila [montirId] diisi, order yang sudah diklaim montir lain disembunyikan
+     * (AUDIT BUG-17).
+     */
+    fun jobs(montirId: String? = null): List<Pair<Order, JobState>> {
         return Repo.orders
+            .filter { order ->
+                montirId == null ||
+                        order.assignedMontirId.isBlank() ||
+                        order.assignedMontirId == montirId
+            }
             .mapNotNull { order ->
                 val jobState = state(order)
 
@@ -259,7 +342,9 @@ object MontirStore {
         path: String
     ) {
         if (o.step !in FIRST_WORK_STEP..LAST_WORK_STEP) return
+        if (!canHandle(o, staff)) return // AUDIT BUG-17: order sudah diklaim montir lain
 
+        claim(o, staff)
         val stageLog = ensureLog(o, staff)
 
         val firstPhoto = stageLog.photos.none { photoPath ->
@@ -268,6 +353,7 @@ object MontirStore {
 
         if (path !in stageLog.photos) {
             stageLog.photos.add(path)
+            PhotoSync.upload(o.id, "montir", o.step, "", path)
         }
 
         persist()
@@ -308,6 +394,9 @@ object MontirStore {
         staff: Staff
     ): Boolean {
 
+        // AUDIT BUG-17: hanya montir penanggung jawab yang boleh memajukan tahap
+        if (!canHandle(o, staff)) return false
+
         val currentStep = o.step
 
         val working =
@@ -331,6 +420,8 @@ object MontirStore {
         if (o.step == currentStep) {
             return false
         }
+
+        claim(o, staff) // AUDIT BUG-17: klaim eksklusif saat tindakan pertama berhasil
 
         val now = System.currentTimeMillis()
 
@@ -469,7 +560,7 @@ object MontirFeed {
             item.time
         }
 
-        val currentJob = MontirStore.jobs().firstOrNull { pair ->
+        val currentJob = MontirStore.jobs(montirId).firstOrNull { pair ->
             pair.second == JobState.WORKING
         }
 
@@ -496,7 +587,7 @@ object MontirFeed {
 
         val out = history(montirId, false)
 
-        MontirStore.jobs().forEach { pair ->
+        MontirStore.jobs(montirId).forEach { pair ->
 
             val order = pair.first
             val jobState = pair.second

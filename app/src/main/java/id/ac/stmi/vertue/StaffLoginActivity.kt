@@ -77,36 +77,16 @@ class StaffLoginActivity : BaseActivity() {
         finish()
     }
 
+    /** Reset sandi mandiri dihapus (audit BUG-02). Pemulihan lewat Admin Workshop. */
     private fun showForgot() {
-        val v = layoutInflater.inflate(R.layout.dialog_staff_forgot, null)
-        val dialog = AlertDialog.Builder(this).setView(v).create()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-
-        val etId = v.findViewById<EditText>(R.id.etForgotId)
-        val etPhone = v.findViewById<EditText>(R.id.etForgotPhone)
-        val etNew = v.findViewById<EditText>(R.id.etForgotNew)
-        val etConfirm = v.findViewById<EditText>(R.id.etForgotConfirm)
-
-        v.findViewById<View>(R.id.btnForgotCancel).setOnClickListener { dialog.dismiss() }
-        v.findViewById<View>(R.id.btnForgotSave).setOnClickListener {
-            val id = etId.text.toString().trim()
-            val phone = etPhone.text.toString().trim()
-            val pw = etNew.text.toString()
-            val pw2 = etConfirm.text.toString()
-
-            when {
-                id.isEmpty() -> toast("Harap masukkan ID petugas")
-                phone.isEmpty() -> toast("Harap masukkan nomor HP terdaftar")
-                pw.length < 6 -> toast("Kata sandi baru minimal 6 karakter")
-                pw != pw2 -> toast("Ulangi kata sandi tidak sama")
-                !StaffStore.resetPassword(this, id, phone, pw) ->
-                    toast("ID petugas dan nomor HP tidak cocok dengan data terdaftar")
-                else -> {
-                    toast("Kata sandi diubah. Silakan masuk.")
-                    dialog.dismiss()
-                }
-            }
-        }
-        dialog.show()
+        AlertDialog.Builder(this)
+            .setTitle("Lupa kata sandi?")
+            .setMessage(
+                "Demi keamanan, kata sandi petugas tidak bisa diubah sendiri dari aplikasi.\n\n" +
+                        "Hubungi Admin Workshop. Admin akan memverifikasi identitas Anda lalu mengatur ulang kata sandi."
+            )
+            .setPositiveButton("Hubungi Admin Workshop") { _, _ -> showHelp() }
+            .setNegativeButton("Tutup", null)
+            .show()
     }
 }

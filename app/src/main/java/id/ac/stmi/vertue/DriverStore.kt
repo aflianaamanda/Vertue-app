@@ -36,7 +36,8 @@ class DriverTask(
     val takenAt: Long,
     var endedAt: Long = 0L,
     var calls: Int = 0,
-    val photos: MutableMap<String, String> = mutableMapOf()
+    val photos: MutableMap<String, String> = mutableMapOf(),
+    var updatedAt: Long = 0L
 ) {
     val isActive: Boolean
         get() = phase == Phase.TO_LOCATION || phase == Phase.ARRIVED || phase == Phase.PHOTOS ||
@@ -60,16 +61,52 @@ object DriverStore {
         try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) tasks.add(fromJson(arr.getJSONObject(i)))
+            tasks.forEach { CloudSync.markSynced("tasks", it, this::taskKey, this::remoteJson) } // data lama dianggap sudah sinkron
         } catch (e: Exception) {
         }
     }
 
+    private fun taskKey(t: DriverTask) = "${t.orderId}_${t.kind.name}"
+
+    /** Foto berupa path lokal HP, tidak ikut ke Firebase. */
+    private fun remoteJson(t: DriverTask): JSONObject = toJson(t).apply { remove("photos") }
+
+    /** Gabungkan satu tugas dari Firebase (updatedAt lebih baru menang). Foto lokal dipertahankan. */
+    fun mergeRemote(c: Context, j: JSONObject): Boolean {
+        val remote = try {
+            val old = tasks.firstOrNull { it.orderId == j.getString("orderId") && it.kind.name == j.getString("kind") }
+            DriverTask(
+                orderId = j.getString("orderId"),
+                kind = TaskKind.valueOf(j.getString("kind")),
+                driverId = j.getString("driverId"),
+                phase = Phase.valueOf(j.getString("phase")),
+                takenAt = j.getLong("takenAt"),
+                endedAt = j.optLong("endedAt", 0L),
+                calls = j.optInt("calls", 0),
+                photos = old?.photos ?: mutableMapOf(),
+                updatedAt = j.optLong("updatedAt", 0L)
+            )
+        } catch (e: Exception) { return false }
+        val idx = tasks.indexOfFirst { it.orderId == remote.orderId && it.kind == remote.kind }
+        if (idx >= 0 && tasks[idx].updatedAt >= remote.updatedAt) return false
+        if (idx >= 0) tasks[idx] = remote else tasks.add(remote)
+        CloudSync.markSynced("tasks", remote, this::taskKey, this::remoteJson)
+        appCtx?.let { saveLocal(it) } // lokal saja, jangan dikirim balik
+        return true
+    }
+
     private fun persist() {
         val c = appCtx ?: return
+        val changed = CloudSync.stamp("tasks", tasks, this::taskKey, this::remoteJson) { t, ts -> t.updatedAt = ts }
+        saveLocal(c)
+        Repo.save(c) // order.driver ikut tersimpan (dan terkirim ke Firebase)
+        CloudSync.push("tasks", changed, this::taskKey, this::remoteJson)
+    }
+
+    private fun saveLocal(c: Context) {
         val arr = JSONArray()
         tasks.forEach { arr.put(toJson(it)) }
         c.getSharedPreferences("vertue_driver", Context.MODE_PRIVATE).edit().putString("tasks", arr.toString()).apply()
-        Repo.save(c) // order.driver ikut tersimpan
     }
 
     private fun toJson(t: DriverTask) = JSONObject()
@@ -81,6 +118,7 @@ object DriverStore {
         .put("endedAt", t.endedAt)
         .put("calls", t.calls)
         .put("photos", JSONObject(t.photos as Map<*, *>))
+        .put("updatedAt", t.updatedAt)
 
     private fun fromJson(j: JSONObject): DriverTask {
         val photos = mutableMapOf<String, String>()
@@ -99,7 +137,8 @@ object DriverStore {
             takenAt = j.getLong("takenAt"),
             endedAt = j.optLong("endedAt", 0L),
             calls = j.optInt("calls", 0),
-            photos = photos
+            photos = photos,
+            updatedAt = j.optLong("updatedAt", 0L)
         )
     }
 
@@ -120,12 +159,13 @@ object DriverStore {
 
     /**
      * Daftar order yang belum diambil siapa pun (tanpa tombol tolak).
-     * Order jemput langsung muncul begitu pelanggan membuat pesanan (tanpa menunggu DP dikonfirmasi admin).
+     * AUDIT BUG-05: order baru ditawarkan ke Driver HANYA setelah DP 50% terkonfirmasi (o.dpPaid == true),
+     * supaya pesanan yang belum dibayar tidak memicu penjemputan kendaraan.
      */
     fun available(): List<Pair<Order, TaskKind>> {
         val out = mutableListOf<Pair<Order, TaskKind>>()
         for (o in Repo.orders) {
-            if (!o.isPickup || o.cancelled || o.delivered) continue
+            if (!o.isPickup || o.cancelled || o.delivered || !o.dpPaid) continue
             if (o.step == 1 && find(o.id, TaskKind.PICKUP) == null) out.add(o to TaskKind.PICKUP)
             if (o.status == OrderStatus.DELIVERING && find(o.id, TaskKind.RETURN) == null) out.add(o to TaskKind.RETURN)
         }
@@ -138,8 +178,24 @@ object DriverStore {
         return p == Phase.HANDED_OVER || p == Phase.FAILED
     }
 
-    /** TODO: ganti dengan nomor HP customer dari database. Sementara pakai nomor workshop. */
-    fun customerPhone(o: Order): String = WORKSHOP_PHONE
+    /**
+     * AUDIT BUG-14: nomor HP pelanggan yang diisi pada formulir pesanan (format 62xxx).
+     * Nomor workshop hanya dipakai sebagai cadangan untuk pesanan lama yang belum menyimpan nomor.
+     */
+    fun customerPhone(o: Order): String = o.customerPhone.ifBlank { WORKSHOP_PHONE }
+
+    /**
+     * AUDIT BUG-12: rata-rata rating pelanggan untuk order yang pernah ditangani driver ini.
+     * Mengembalikan (rata-rata, jumlah ulasan) atau null bila belum ada.
+     */
+    fun ratingSummary(driverId: String): Pair<Double, Int>? {
+        val rated = tasks.filter { it.driverId == driverId }
+            .map { it.orderId }.distinct()
+            .mapNotNull { Repo.find(it) }
+            .filter { it.rating > 0 }
+        if (rated.isEmpty()) return null
+        return rated.map { it.rating }.average() to rated.size
+    }
 
     fun take(o: Order, kind: TaskKind, staff: Staff): DriverTask? {
         if (activeFor(staff.id) != null || find(o.id, kind) != null) return null
@@ -165,6 +221,7 @@ object DriverStore {
     fun setPhoto(t: DriverTask, key: String, path: String) {
         t.photos[key] = path
         persist()
+        PhotoSync.upload(t.orderId, "driver", 0, key, path)
     }
 
     /** Foto lengkap -> antar ke bengkel. Tahap pesanan naik ke 2 (Mobil diterima & inspeksi awal). */

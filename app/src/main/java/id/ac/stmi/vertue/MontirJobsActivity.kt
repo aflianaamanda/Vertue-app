@@ -73,7 +73,7 @@ class MontirJobsActivity : MontirBaseActivity() {
         list.removeAllViews()
 
         if (tab == 0) {
-            val jobs = MontirStore.jobs()
+            val jobs = MontirStore.jobs(s.id) // AUDIT BUG-17: sembunyikan order yang diklaim montir lain
             empty.text = "Belum ada mobil di bengkel yang perlu dikerjakan."
             empty.visibility = if (jobs.isEmpty()) View.VISIBLE else View.GONE
             jobs.forEach { (o, st) ->

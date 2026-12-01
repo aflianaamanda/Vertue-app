@@ -29,22 +29,52 @@ abstract class BaseActivity : AppCompatActivity() {
 
     private val isTabScreen: Boolean get() = this::class.java.name in tabClassNames
 
+    /**
+     * AUDIT BUG-03: layar pelanggan wajib punya sesi. Layar publik (Welcome, Login, Register, Login Petugas)
+     * serta layar Driver/Montir (sesi petugas sendiri) dikecualikan.
+     */
+    private val needsCustomerSession: Boolean
+        get() = !(this is WelcomeActivity || this is LoginActivity || this is RegisterActivity ||
+                this is StaffLoginActivity || this is DriverBaseActivity || this is MontirBaseActivity ||
+                this is DriverTaskActivity)
+
+    /** Kembali ke Welcome bila sesi pelanggan tidak aktif. Mengembalikan true bila dialihkan. */
+    private fun redirectIfNoSession(): Boolean {
+        if (!needsCustomerSession || Session.isLoggedIn(this)) return false
+        startActivity(
+            Intent(this, WelcomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        finish()
+        return true
+    }
+
+    /** Dipanggil otomatis saat ada perubahan data yang masuk dari Firebase Realtime Database. */
+    protected open fun onRemoteDataChanged() {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.load(applicationContext)
         DriverStore.load(applicationContext)
         MontirStore.load(applicationContext)
+        CloudSync.start(applicationContext)
         if (isTabScreen) disableTransitions()
+        redirectIfNoSession() // AUDIT BUG-03
     }
 
     override fun onPause() {
         super.onPause()
+        CloudSync.onRemoteChange = null
         Repo.save(applicationContext)
     }
 
     override fun onResume() {
         super.onResume()
+        if (redirectIfNoSession()) return // AUDIT BUG-03: sesi habis saat layar terbuka
         Repo.expireOverdue()
+        CloudSync.onRemoteChange = {
+            runOnUiThread { onRemoteDataChanged() }
+        }
     }
 
     // ---------------------------------------------------------------
@@ -187,7 +217,8 @@ abstract class BaseActivity : AppCompatActivity() {
 
     protected fun confirmCancel(o: Order, onDone: () -> Unit = {}) {
         if (!o.canCancel) {
-            toast("Pesanan yang DP-nya sudah dibayar dibatalkan lewat workshop")
+            // AUDIT BUG-08: DP sudah dibayar ATAU driver sudah ditugaskan -> pembatalan lewat workshop
+            toast("Pesanan ini hanya bisa dibatalkan lewat workshop (DP sudah dibayar atau driver sudah bertugas)")
             showHelp()
             return
         }

@@ -39,6 +39,10 @@ class NotificationsActivity : BaseActivity() {
         render()
     }
 
+    override fun onRemoteDataChanged() {
+        render()
+    }
+
     private fun iconFor(st: OrderStatus): Int = when (st) {
         OrderStatus.WAITING_DP -> R.drawable.ic_notif_wallet
         OrderStatus.VERIFYING_DP, OrderStatus.VERIFYING_FINAL -> R.drawable.ic_notif_clock

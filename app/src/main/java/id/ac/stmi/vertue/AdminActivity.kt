@@ -1,6 +1,7 @@
 package id.ac.stmi.vertue
 
 import android.os.Bundle
+import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -10,7 +11,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
-class AdminActivity : AppCompatActivity() {
+class AdminActivity : BaseActivity() {
     private lateinit var box: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +41,10 @@ class AdminActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::box.isInitialized) render()
+    }
+
+    override fun onRemoteDataChanged() {
         if (::box.isInitialized) render()
     }
 
@@ -126,19 +131,35 @@ class AdminActivity : AppCompatActivity() {
 
             if (o.status == OrderStatus.IN_PROGRESS || o.status == OrderStatus.READY) {
                 hasAction = true
-                val btn = Button(this).apply {
-                    text = if (o.step < 8) "Majukan Tahap → ${Repo.steps[o.step]}" else "Selesai Pengerjaan"
-                    setBackgroundResource(R.drawable.bg_navy_card)
-                    setTextColor(getColor(R.color.gold))
-                    isEnabled = o.step < 8
-                    setOnClickListener {
-                        if (o.step < 8) {
-                            Repo.advance(o) // tersimpan langsung, tidak menunggu onPause (BUG-18)
-                            render()
+                // AUDIT BUG-20: Admin hanya boleh memajukan tahap ADMINISTRATIF (hasil akhirnya tahap 1-2).
+                // Tahap pengerjaan (3-7) wajib lewat MontirStore.advance() supaya StageLog teknisi,
+                // durasi tahap, dan syarat minimal 1 foto proses tidak terlewati.
+                val adminCanAdvance = o.step + 1 < FIRST_WORK_STEP
+                if (adminCanAdvance) {
+                    val btn = Button(this).apply {
+                        text = "Majukan Tahap → ${Repo.steps[o.step]}"
+                        setBackgroundResource(R.drawable.bg_navy_card)
+                        setTextColor(getColor(R.color.gold))
+                        setOnClickListener {
+                            if (o.step + 1 < FIRST_WORK_STEP) {
+                                Repo.advance(o) // tersimpan langsung, tidak menunggu onPause (BUG-18)
+                                render()
+                            }
                         }
                     }
+                    card.addView(btn)
+                } else {
+                    card.addView(TextView(this).apply {
+                        text = if (o.step >= 8)
+                            "Pengerjaan selesai. Menunggu pelunasan pelanggan."
+                        else
+                            "Tahap pengerjaan (3-7) hanya dapat dimajukan oleh Montir " +
+                                    "(wajib foto proses & tercatat di log teknisi)."
+                        textSize = 12f
+                        setTextColor(getColor(R.color.muted))
+                        setPadding(0, 16, 0, 0)
+                    })
                 }
-                card.addView(btn)
             } else if (o.status == OrderStatus.DELIVERING) {
                 hasAction = true
                 card.addView(actionButton("Konfirmasi Mobil Sudah Diantar", false) {
@@ -178,5 +199,61 @@ class AdminActivity : AppCompatActivity() {
 
             box.addView(card)
         }
+
+        renderStaffReset()
+    }
+
+    /**
+     * AUDIT BUG-02: pemulihan sandi petugas lewat Admin Workshop (bukan reset mandiri tanpa OTP).
+     * Panel ini hanya terbuka bagi akun admin (lihat pengecekan di onCreate).
+     */
+    private fun renderStaffReset() {
+        box.addView(TextView(this).apply {
+            text = "Reset Sandi Petugas"
+            textSize = 18f
+            setTextColor(getColor(R.color.ink))
+            setPadding(0, 24, 0, 8)
+        })
+        box.addView(TextView(this).apply {
+            text = "Verifikasi identitas petugas terlebih dahulu sebelum mengatur ulang sandinya."
+            textSize = 12f
+            setTextColor(getColor(R.color.muted))
+            setPadding(0, 0, 0, 16)
+        })
+        StaffStore.all(this).forEach { s ->
+            box.addView(actionButton("Reset sandi ${s.id} · ${s.name}", true) { askNewStaffPassword(s) })
+        }
+    }
+
+    private fun askNewStaffPassword(s: Staff) {
+        val input = EditText(this).apply {
+            hint = "Sandi baru (minimal 6 karakter)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Reset sandi ${s.id}")
+            .setMessage("Sandi baru diberikan ke ${s.name} setelah identitasnya terverifikasi. Penguncian login akun ini juga dibuka.")
+            .setView(input)
+            .setPositiveButton("Simpan", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val pw = input.text.toString()
+                if (pw.length < 6) {
+                    input.error = "Minimal 6 karakter"
+                    return@setOnClickListener
+                }
+                if (StaffStore.adminResetPassword(this, s.id, pw)) {
+                    Toast.makeText(this, "Sandi ${s.id} diperbarui", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                } else {
+                    input.error = "Gagal menyimpan sandi"
+                }
+            }
+        }
+        dialog.show()
     }
 }

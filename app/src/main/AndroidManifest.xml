@@ -9,6 +9,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Izin galeri untuk unggah bukti transfer (AUDIT TC-09, TC-10, TC-13) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <uses-feature
         android:name="android.hardware.location.gps"
         android:required="false" />
@@ -117,7 +124,7 @@
         <activity android:name=".InvoiceActivity" />
         <activity android:name=".ServicesActivity" />
         <activity android:name=".NotificationsActivity" />
-        <activity android:name=".activity_detail_selesai" />
+        <activity android:name=".ActivityDetailSelesai" />
         <activity
             android:name=".ActivitySetting"
             android:exported="false"

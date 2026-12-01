@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import androidx.core.view.WindowCompat
 
+/** Login pelanggan (email + kata sandi). Login petugas ada di StaffLoginActivity. */
 class LoginActivity : BaseActivity() {
 
     private var isPasswordVisible = false
@@ -17,13 +18,6 @@ class LoginActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (Session.isLoggedIn(this)) {
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
-            return
-        }
-
-        // Make status bar transparent & edge-to-edge
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
 
@@ -31,77 +25,59 @@ class LoginActivity : BaseActivity() {
 
         val etEmail = findViewById<EditText>(R.id.etEmail)
         val etPassword = findViewById<EditText>(R.id.etPassword)
-        val btnTogglePassword = findViewById<ImageButton>(R.id.btnTogglePassword)
-        val btnBack = findViewById<View>(R.id.btnBack)
-        val btnLogin = findViewById<View>(R.id.btnLogin)
-        val tvForgot = findViewById<View>(R.id.tvForgot)
-        val tvRegister = findViewById<View>(R.id.tvRegister)
+        val btnToggle = findViewById<ImageButton>(R.id.btnTogglePassword)
 
-        // Navigation back to WelcomeActivity
-        btnBack.setOnClickListener {
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
+
+        findViewById<View>(R.id.tvRegister).setOnClickListener {
+            startActivity(Intent(this, RegisterActivity::class.java))
             finish()
         }
 
-        tvRegister.setOnClickListener {
-            startActivity(Intent(this, RegisterActivity::class.java))
+        findViewById<View>(R.id.tvForgot).setOnClickListener {
+            toast("Hubungi workshop untuk mengatur ulang kata sandi")
         }
 
-        tvForgot.setOnClickListener {
-            toast("Petunjuk reset kata sandi telah dikirim ke email Anda")
-        }
-
-        // Password visibility toggle
-        btnTogglePassword.setOnClickListener {
+        btnToggle.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
             if (isPasswordVisible) {
                 etPassword.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                btnTogglePassword.setImageResource(R.drawable.ic_eye_off)
+                btnToggle.setImageResource(R.drawable.ic_eye_off)
             } else {
                 etPassword.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                btnTogglePassword.setImageResource(R.drawable.ic_eye)
+                btnToggle.setImageResource(R.drawable.ic_eye)
             }
             etPassword.setSelection(etPassword.text.length)
         }
 
-        // Login Action & Validation
-        btnLogin.setOnClickListener {
+        findViewById<View>(R.id.btnLogin).setOnClickListener {
             val email = etEmail.text.toString().trim()
-            val password = etPassword.text.toString().trim()
+            val password = etPassword.text.toString()
 
-            if (email.isEmpty()) {
-                toast("Harap masukkan email Anda")
-                etEmail.requestFocus()
-                return@setOnClickListener
+            when {
+                email.isEmpty() -> {
+                    toast("Harap masukkan email")
+                    etEmail.requestFocus()
+                }
+                !Patterns.EMAIL_ADDRESS.matcher(email).matches() -> {
+                    toast("Format email tidak valid")
+                    etEmail.requestFocus()
+                }
+                password.isEmpty() -> {
+                    toast("Harap masukkan kata sandi")
+                    etPassword.requestFocus()
+                }
+                !Session.authenticate(this, email, password) -> {
+                    toast("Email atau kata sandi salah")
+                }
+                else -> {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    )
+                    finish()
+                }
             }
-
-            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                toast("Format email tidak valid")
-                etEmail.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (password.isEmpty()) {
-                toast("Harap masukkan kata sandi Anda")
-                etPassword.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (password.length < 6) {
-                toast("Kata sandi minimal 6 karakter")
-                etPassword.requestFocus()
-                return@setOnClickListener
-            }
-
-            // BUG-01: kredensial wajib cocok dengan akun yang terdaftar
-            if (!Session.authenticate(this, email, password)) {
-                toast("Email atau kata sandi salah, atau akun belum terdaftar")
-                etPassword.requestFocus()
-                return@setOnClickListener
-            }
-
-            toast("Selamat datang kembali!")
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
         }
     }
 }
