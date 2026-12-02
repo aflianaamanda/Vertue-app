@@ -1,16 +1,10 @@
 package id.ac.stmi.vertue
 
 import android.content.Context
-import android.util.Base64
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,14 +13,6 @@ const val BANK_NAME = "BCA"
 const val ACCOUNT_NO = "8820 1234 5678"
 const val ACCOUNT_HOLDER = "EDI"
 const val PAY_DEADLINE_HOURS = 24L
-
-/**
- * AKUN DEMO ADMIN (BUG-17).
- * Hanya akun ini yang berperan "admin" dan boleh membuka Panel Workshop.
- * Untuk produksi, ganti dengan autentikasi server-side.
- */
-const val DEMO_ADMIN_EMAIL = "admin@vertue.id"
-const val DEMO_ADMIN_PASSWORD = "admin123"
 
 private val ID_LOCALE = Locale("id", "ID")
 
@@ -88,9 +74,17 @@ data class Order(
     /** UID akun pelanggan pemilik pesanan; kosong = data demo lokal (tidak disinkronkan). */
     var customerUid: String = "",
     /** Waktu perubahan terakhir (ms), dipakai CloudSync untuk menentukan data terbaru. */
-    var updatedAt: Long = 0L
+    var updatedAt: Long = 0L,
+    /**
+     * Nominal DP yang ditagihkan saat pesanan dibuat (50% batas bawah estimasi). Dikunci supaya
+     * kalau admin web mengubah total (harga final), DP yang sudah dibayar tidak ikut berubah
+     * dan sisa pelunasan = total baru - DP ini. 0 = data lama, pakai total / 2. (AUDIT BUG-09)
+     */
+    var dpAmount: Long = 0L,
+    /** Waktu (ms) bukti DP terakhir ditolak. Dipakai untuk tenggat baru 24 jam. 0 = belum pernah. (AUDIT BUG-12) */
+    var rejectedAt: Long = 0L
 ) {
-    val dp: Long get() = total / 2
+    val dp: Long get() = if (dpAmount > 0L) dpAmount else total / 2
     val dpPaid: Boolean get() = dpStatus == PaymentStatus.CONFIRMED
     val paidFull: Boolean get() = finalStatus == PaymentStatus.CONFIRMED
     val done: Boolean get() = dpPaid && step >= 8
@@ -126,8 +120,14 @@ data class Order(
     val progress: Int get() = when { !dpPaid -> 0; done -> 100; else -> step * 100 / 8 }
     val statusLabel: String get() = if (status == OrderStatus.IN_PROGRESS) Repo.shortSteps[step - 1] else status.label
 
+    /** Titik awal hitung tenggat: waktu pesanan dibuat, atau waktu bukti DP ditolak bila lebih baru. (AUDIT BUG-12) */
+    val dpDeadlineBase: Long
+        get() = if (dpStatus == PaymentStatus.REJECTED && rejectedAt > createdAt) rejectedAt else createdAt
+
+    val dpDeadlineMillis: Long get() = dpDeadlineBase + PAY_DEADLINE_HOURS * 3_600_000L
+
     val dpDeadline: String
-        get() = SimpleDateFormat("d MMM yyyy, HH.mm", ID_LOCALE).format(Date(createdAt + PAY_DEADLINE_HOURS * 3_600_000L))
+        get() = SimpleDateFormat("d MMM yyyy, HH.mm", ID_LOCALE).format(Date(dpDeadlineMillis))
 
     fun invoiceNo(final: Boolean): String = (if (final) "INV-LN-" else "INV-DP-") + id.removePrefix("ORD-")
 
@@ -271,6 +271,8 @@ object Repo {
         .put("deliveringAt", o.deliveringAt)
         .put("customerUid", o.customerUid)
         .put("updatedAt", o.updatedAt)
+        .put("dpAmount", o.dpAmount)
+        .put("rejectedAt", o.rejectedAt)
 
     internal fun orderFromJson(j: JSONObject): Order {
         val infoArr = j.optJSONArray("info")
@@ -317,7 +319,9 @@ object Repo {
             dpConfirmedAt = j.optLong("dpConfirmedAt", 0L),
             deliveringAt = j.optLong("deliveringAt", 0L),
             customerUid = j.optString("customerUid", ""),
-            updatedAt = j.optLong("updatedAt", 0L)
+            updatedAt = j.optLong("updatedAt", 0L),
+            dpAmount = j.optLong("dpAmount", 0L),
+            rejectedAt = j.optLong("rejectedAt", 0L)
         )
     }
 
@@ -329,13 +333,49 @@ object Repo {
         val remote = try { orderFromJson(j) } catch (e: Exception) { return false }
         val idx = orders.indexOfFirst { it.id == remote.id }
         if (idx >= 0 && orders[idx].updatedAt >= remote.updatedAt) return false
+        val old = if (idx >= 0) orders[idx] else null
+
+        // AUDIT BUG-09: admin web mengubah total (harga final) tanpa mengirim dpAmount.
+        // Kunci DP lama supaya DP yang sudah dibayar tidak ikut berubah dan sisa pelunasan benar.
+        if (old != null && remote.dpAmount == 0L && remote.dpStatus != PaymentStatus.UNPAID) {
+            remote.dpAmount = if (old.dpAmount > 0L) old.dpAmount else old.dp
+        }
+
+        // AUDIT BUG-12: bukti DP baru saja ditolak admin web -> tenggat 24 jam dimulai dari sekarang.
+        // Hanya dicatat di HP pemilik pesanan supaya satu-satunya sumber tenggat adalah HP pelanggan.
+        if (remote.dpStatus == PaymentStatus.REJECTED && remote.rejectedAt == 0L &&
+            remote.customerUid.isNotEmpty() && remote.customerUid == Session.uid(c)
+        ) {
+            remote.rejectedAt =
+                if (old != null && old.dpStatus == PaymentStatus.REJECTED && old.rejectedAt > 0L) old.rejectedAt
+                else System.currentTimeMillis()
+        }
+
         if (idx >= 0) orders[idx] = remote else orders.add(0, remote)
         CloudSync.markSynced(remote)
         saveLocal(c) // simpan lokal saja, JANGAN dikirim balik
+
+        // AUDIT BUG-09: beri tahu pelanggan bila harga final dikonfirmasi / total berubah.
+        if (old != null && (remote.total != old.total || (remote.priceConfirmed && !old.priceConfirmed))) {
+            NotifStore.recordPrice(c, remote)
+        }
         return true
     }
 
-    fun active() = orders.firstOrNull {
+    /**
+     * AUDIT BUG-13: pesanan milik akun pelanggan yang sedang login saja.
+     * Pesanan akun lain di HP yang sama dan data demo bawaan (tanpa customerUid) tidak ikut.
+     * Layar petugas (driver/montir) tetap memakai [orders] karena memang melihat semua pesanan.
+     */
+    fun mine(): List<Order> {
+        val c = appCtx ?: return emptyList()
+        if (!Session.isLoggedIn(c)) return emptyList()
+        val uid = Session.uid(c)
+        return orders.filter { it.customerUid == uid }
+    }
+
+    /** Pesanan aktif milik akun yang sedang login. */
+    fun active() = mine().firstOrNull {
         it.status in listOf(OrderStatus.IN_PROGRESS, OrderStatus.READY, OrderStatus.VERIFYING_FINAL, OrderStatus.FINAL_REJECTED, OrderStatus.DELIVERING)
     }
 
@@ -354,6 +394,21 @@ object Repo {
             it.cancelled = true
             changed(it)
         }
+
+        // AUDIT BUG-12: DP ditolak juga punya tenggat 24 jam sejak penolakan; lewat -> pesanan kedaluwarsa.
+        // Hanya diputuskan di HP pemilik pesanan supaya tidak ada dua HP yang berbeda pendapat.
+        for (o in mine()) {
+            if (o.cancelled || o.dpStatus != PaymentStatus.REJECTED) continue
+            if (o.rejectedAt == 0L) { // data lama / belum tercatat: mulai hitung dari sekarang
+                o.rejectedAt = now
+                changed(o)
+                continue
+            }
+            if (now > o.dpDeadlineMillis) {
+                o.cancelled = true
+                changed(o)
+            }
+        }
     }
 
     fun cancel(o: Order) {
@@ -369,6 +424,7 @@ object Repo {
             if (ok && o.isPickup) o.deliveringAt = System.currentTimeMillis()
         } else {
             o.dpStatus = if (ok) PaymentStatus.CONFIRMED else PaymentStatus.REJECTED
+            if (!ok) o.rejectedAt = System.currentTimeMillis() // AUDIT BUG-12: tenggat baru 24 jam
             if (ok) {
                 o.step = 1
                 o.estimate = daysFromNow(14)
@@ -377,11 +433,6 @@ object Repo {
         }
         o.rejectReason = if (ok) "" else reason.trim()
         changed(o)
-    }
-
-    fun confirmPrice(o: Order) {
-        o.priceConfirmed = true
-        persist()
     }
 
     /**
@@ -397,6 +448,7 @@ object Repo {
         } else {
             o.dpProof = proof
             o.dpStatus = PaymentStatus.VERIFYING
+            o.rejectedAt = 0L // AUDIT BUG-12: tenggat penolakan sebelumnya sudah tidak berlaku
         }
         o.rejectReason = ""
         changed(o)
@@ -434,149 +486,10 @@ object Repo {
         SimpleDateFormat("d MMM yyyy", ID_LOCALE).format(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, n) }.time)
 }
 
-/**
- * Manajemen sesi + akun terdaftar.
- *
- * - Akun disimpan per-UID (email, nama, HP, alamat, role, salt + hash PBKDF2 kata sandi).
- * - Profil dibaca dari akun yang sedang masuk, jadi tidak bocor ke akun lain (BUG-03).
- * - Login wajib cocok dengan akun terdaftar (BUG-01).
- */
-object Session {
-    private const val ROLE_ADMIN = "admin"
-    private const val ROLE_CUSTOMER = "customer"
+// Sesi & akun pelanggan sekarang ada di Session.kt (Firebase Authentication).
 
-    private fun p(c: Context) = c.getSharedPreferences("vertue", Context.MODE_PRIVATE)
-    private fun accPrefs(c: Context) = c.getSharedPreferences("vertue_accounts", Context.MODE_PRIVATE)
-
-    // ---------------- penyimpanan akun ----------------
-
-    private fun readAccounts(c: Context): JSONObject =
-        try { JSONObject(accPrefs(c).getString("accounts", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
-
-    private fun writeAccounts(c: Context, all: JSONObject) {
-        accPrefs(c).edit().putString("accounts", all.toString()).apply()
-    }
-
-    private fun normEmail(email: String) = email.trim().lowercase(Locale.ROOT)
-
-    private fun findUidByEmail(all: JSONObject, email: String): String? {
-        val e = normEmail(email)
-        val keys = all.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            if (all.getJSONObject(k).optString("email") == e) return k
-        }
-        return null
-    }
-
-    private fun hashPassword(password: String, salt: ByteArray): String {
-        val spec = PBEKeySpec(password.toCharArray(), salt, 10_000, 256)
-        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
-        return Base64.encodeToString(bytes, Base64.NO_WRAP)
-    }
-
-    private fun newAccount(email: String, name: String, password: String, role: String): JSONObject {
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        return JSONObject()
-            .put("email", normEmail(email))
-            .put("name", name.trim())
-            .put("phone", "")
-            .put("address", "") // BUG-20: tidak ada alamat default
-            .put("role", role)
-            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            .put("hash", hashPassword(password, salt))
-    }
-
-    private fun newUid() = "u" + UUID.randomUUID().toString().replace("-", "").take(10)
-
-    /** Pastikan akun demo admin ada. */
-    private fun ensureAdmin(c: Context) {
-        val all = readAccounts(c)
-        if (findUidByEmail(all, DEMO_ADMIN_EMAIL) != null) return
-        all.put(newUid(), newAccount(DEMO_ADMIN_EMAIL, "Admin Workshop", DEMO_ADMIN_PASSWORD, ROLE_ADMIN))
-        writeAccounts(c, all)
-    }
-
-    // ---------------- sesi ----------------
-
-    private fun currentUid(c: Context): String = p(c).getString("uid", "") ?: ""
-
-    private fun currentAccount(c: Context): JSONObject? {
-        val uid = currentUid(c)
-        if (uid.isEmpty()) return null
-        return readAccounts(c).optJSONObject(uid)
-    }
-
-    private fun startSession(c: Context, uid: String) {
-        p(c).edit().putBoolean("in", true).putString("uid", uid).apply()
-    }
-
-    /** Sudah masuk DAN akunnya memang terdaftar. */
-    fun isLoggedIn(c: Context) = p(c).getBoolean("in", false) && currentAccount(c) != null
-
-    /** Daftar akun baru lalu langsung masuk. Mengembalikan false bila email sudah terdaftar. (BUG-01, BUG-02) */
-    fun register(c: Context, name: String, email: String, password: String): Boolean {
-        ensureAdmin(c)
-        val all = readAccounts(c)
-        if (findUidByEmail(all, email) != null) return false
-        val uid = newUid()
-        all.put(uid, newAccount(email, name, password, ROLE_CUSTOMER))
-        writeAccounts(c, all)
-        startSession(c, uid)
-        CloudSync.pushCustomer(c)
-        return true
-    }
-
-    /** Verifikasi email + kata sandi terhadap akun terdaftar; sesi baru dibuka hanya bila cocok. (BUG-01) */
-    fun authenticate(c: Context, email: String, password: String): Boolean {
-        ensureAdmin(c)
-        val all = readAccounts(c)
-        val uid = findUidByEmail(all, email) ?: return false
-        val acc = all.getJSONObject(uid)
-        val salt = Base64.decode(acc.getString("salt"), Base64.NO_WRAP)
-        val expected = acc.getString("hash").toByteArray()
-        val actual = hashPassword(password, salt).toByteArray()
-        if (!MessageDigest.isEqual(expected, actual)) return false
-        startSession(c, uid)
-        return true
-    }
-
-    /** Keluar: hapus identitas sesi. Data profil tetap milik akunnya, tidak ikut akun berikutnya. (BUG-03) */
-    fun logout(c: Context) {
-        p(c).edit().putBoolean("in", false).remove("uid").apply()
-    }
-
-    fun email(c: Context): String = currentAccount(c)?.optString("email", "") ?: ""
-    fun phone(c: Context): String = currentAccount(c)?.optString("phone", "") ?: ""
-    fun name(c: Context): String = currentAccount(c)?.optString("name", "")?.ifBlank { "Pengguna" } ?: "Pengguna"
-    fun address(c: Context): String = currentAccount(c)?.optString("address", "") ?: ""
-
-    /** Role akun yang sedang masuk. (BUG-17) */
-    fun isAdmin(c: Context): Boolean = currentAccount(c)?.optString("role") == ROLE_ADMIN
-
-    /** ID tetap per akun, dipakai untuk nama file foto profil. */
-    fun uid(c: Context): String = currentUid(c).ifEmpty { "default" }
-
-    /** Mengembalikan false bila email baru sudah dipakai akun lain. */
-    fun saveProfile(c: Context, name: String, email: String, phone: String, address: String): Boolean {
-        val uid = currentUid(c)
-        val all = readAccounts(c)
-        val acc = all.optJSONObject(uid) ?: return false
-        val owner = findUidByEmail(all, email)
-        if (owner != null && owner != uid) return false
-        acc.put("name", name.trim())
-            .put("email", normEmail(email))
-            .put("phone", phone)
-            .put("address", address.trim())
-        all.put(uid, acc)
-        writeAccounts(c, all)
-        CloudSync.pushCustomer(c)
-        return true
-    }
-
-    fun notifOn(c: Context) = p(c).getBoolean("notif", true)
-    fun setNotif(c: Context, v: Boolean) = p(c).edit().putBoolean("notif", v).apply()
-}
+/** Panjang minimal kata sandi pelanggan (Registrasi dan Ubah Kata Sandi). */
+const val MIN_PASSWORD = 6
 
 private val PHONE_REGEX = Regex("^(\\+62|62|0)8[0-9]{8,12}$")
 fun isValidPhone(s: String) = PHONE_REGEX.matches(s)

@@ -38,7 +38,8 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.tvAllServices).setOnClickListener { go(ServicesActivity::class.java) }
         findViewById<View>(R.id.tvSeeProgress).setOnClickListener { go(TrackingActivity::class.java, Repo.active()?.id) }
         findViewById<View>(R.id.btnInvoice).setOnClickListener {
-            val o = Repo.active() ?: Repo.orders.firstOrNull()
+            // AUDIT BUG-13: hanya pesanan milik akun yang sedang login
+            val o = Repo.active() ?: Repo.mine().firstOrNull()
             if (o == null) toast("Belum ada tagihan") else go(InvoiceActivity::class.java, o.id)
         }
         ready = true

@@ -184,6 +184,7 @@
                     app:boxCornerRadiusTopEnd="14dp"
                     app:boxCornerRadiusTopStart="14dp"
                     app:boxStrokeColor="@color/navy"
+                    app:helperText="Mengganti email meminta kata sandi Anda saat ini"
                     app:hintTextColor="@color/navy"
                     app:startIconDrawable="@drawable/ic_email"
                     app:startIconTint="@color/gold_dark">
@@ -237,6 +238,7 @@
                     app:boxCornerRadiusTopEnd="14dp"
                     app:boxCornerRadiusTopStart="14dp"
                     app:boxStrokeColor="@color/navy"
+                    app:helperText="Opsional. Wajib diisi hanya saat memesan jemput mobil"
                     app:hintTextColor="@color/navy"
                     app:startIconDrawable="@drawable/ic_location"
                     app:startIconTint="@color/gold_dark">
@@ -261,6 +263,108 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
                 android:text="@string/settings_save" />
+
+            <!-- UBAH KATA SANDI (AUDIT BUG-19) -->
+            <TextView
+                style="@style/ProfileSectionLabel"
+                android:text="Ubah kata sandi" />
+
+            <LinearLayout
+                android:id="@+id/cardPassword"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="Kata sandi saat ini"
+                    app:boxCornerRadiusBottomEnd="14dp"
+                    app:boxCornerRadiusBottomStart="14dp"
+                    app:boxCornerRadiusTopEnd="14dp"
+                    app:boxCornerRadiusTopStart="14dp"
+                    app:boxStrokeColor="@color/navy"
+                    app:endIconMode="password_toggle"
+                    app:hintTextColor="@color/navy"
+                    app:startIconDrawable="@drawable/ic_lock"
+                    app:startIconTint="@color/gold_dark">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etOldPass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:importantForAutofill="no"
+                        android:inputType="textPassword"
+                        android:maxLines="1"
+                        android:textColor="@color/ink"
+                        android:textSize="15sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:hint="Kata sandi baru (min. 6 karakter)"
+                    app:boxCornerRadiusBottomEnd="14dp"
+                    app:boxCornerRadiusBottomStart="14dp"
+                    app:boxCornerRadiusTopEnd="14dp"
+                    app:boxCornerRadiusTopStart="14dp"
+                    app:boxStrokeColor="@color/navy"
+                    app:endIconMode="password_toggle"
+                    app:hintTextColor="@color/navy"
+                    app:startIconDrawable="@drawable/ic_lock"
+                    app:startIconTint="@color/gold_dark">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etNewPass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:importantForAutofill="no"
+                        android:inputType="textPassword"
+                        android:maxLines="1"
+                        android:textColor="@color/ink"
+                        android:textSize="15sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:hint="Ulangi kata sandi baru"
+                    app:boxCornerRadiusBottomEnd="14dp"
+                    app:boxCornerRadiusBottomStart="14dp"
+                    app:boxCornerRadiusTopEnd="14dp"
+                    app:boxCornerRadiusTopStart="14dp"
+                    app:boxStrokeColor="@color/navy"
+                    app:endIconMode="password_toggle"
+                    app:hintTextColor="@color/navy"
+                    app:startIconDrawable="@drawable/ic_lock"
+                    app:startIconTint="@color/gold_dark">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etConfirmPass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:importantForAutofill="no"
+                        android:inputType="textPassword"
+                        android:maxLines="1"
+                        android:textColor="@color/ink"
+                        android:textSize="15sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnChangePass"
+                    style="@style/Btn.Navy"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Ubah kata sandi" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

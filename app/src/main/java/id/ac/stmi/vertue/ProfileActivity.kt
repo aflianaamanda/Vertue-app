@@ -52,8 +52,7 @@ class ProfileActivity : BaseActivity() {
         findViewById<View>(R.id.btnEditPhoto).setOnClickListener(openPhotoMenu)
         findViewById<View>(R.id.btnEditProfile).setOnClickListener { go(ActivitySetting::class.java) }
 
-        // BUG-20: tombol back menutup layar profil (finish) supaya tidak menumpuk di back-stack.
-        // Beranda sudah ada di bawahnya; jika profil ternyata layar pertama, buka Beranda dulu.
+        // Tombol back menutup layar profil (finish) supaya tidak menumpuk di back-stack.
         findViewById<View>(R.id.btnBack).setOnClickListener {
             if (isTaskRoot) {
                 startActivity(
@@ -93,6 +92,10 @@ class ProfileActivity : BaseActivity() {
         val more = findViewById<LinearLayout>(R.id.cardMore).also { it.removeAllViews() }
 
         addRow(account, R.drawable.ic_person, "Akun") { go(ActivitySetting::class.java) }
+        // AUDIT BUG-19: jalan pintas ke form ubah kata sandi
+        addRow(account, R.drawable.ic_lock, "Ubah Kata Sandi") {
+            startActivity(Intent(this, ActivitySetting::class.java).putExtra("focusPassword", true))
+        }
         addRow(account, R.drawable.ic_receipt, "Tagihan") { openBilling() }
 
         addRow(orders, R.drawable.ic_receipt, "Pesanan Saya") { go(OrdersActivity::class.java) }
@@ -104,10 +107,7 @@ class ProfileActivity : BaseActivity() {
         }
 
         addRow(more, R.drawable.ic_help, "Bantuan") { showHelp() }
-        // BUG-17: menu Panel Workshop hanya tampil untuk akun ber-role admin
-        if (Session.isAdmin(this)) {
-            addRow(more, R.drawable.ic_notif_build, "Panel Workshop (Demo)") { go(AdminActivity::class.java) }
-        }
+        // Panel Workshop/Admin dihapus dari aplikasi mobile: admin hanya ada di web.
         addRow(more, R.drawable.ic_logout, "Keluar Akun", chevron = false, danger = true) { confirmLogout() }
     }
 
@@ -146,9 +146,11 @@ class ProfileActivity : BaseActivity() {
 
     /** Tagihan: buka pembayaran bila ada yang harus dibayar, jika tidak buka tagihan pesanan aktif. */
     private fun openBilling() {
-        val o = Repo.orders.firstOrNull { it.canPay }
+        // AUDIT BUG-13: hanya pesanan milik akun yang sedang login
+        val mine = Repo.mine()
+        val o = mine.firstOrNull { it.canPay }
             ?: Repo.active()
-            ?: Repo.orders.firstOrNull { !it.cancelled }
+            ?: mine.firstOrNull { !it.cancelled }
         if (o == null) {
             toast("Belum ada tagihan")
             return

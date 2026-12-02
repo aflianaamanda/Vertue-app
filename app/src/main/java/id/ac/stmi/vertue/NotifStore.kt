@@ -109,6 +109,21 @@ object NotifStore {
             null
         }
 
+    /** Batasi ukuran log lalu simpan. */
+    private fun saveLog(c: Context, log: JSONArray, seq: Int) {
+        val trimmed = JSONArray()
+        val start = maxOf(0, log.length() - MAX_EVENTS)
+
+        for (i in start until log.length()) {
+            trimmed.put(log.get(i))
+        }
+
+        p(c).edit()
+            .putString("log", trimmed.toString())
+            .putInt("seq", seq)
+            .apply()
+    }
+
     /**
      * Catat keadaan pesanan sebagai peristiwa baru.
      */
@@ -147,18 +162,35 @@ object NotifStore {
                 .put("seq", seq)
         )
 
-        // Batasi ukuran log.
-        val trimmed = JSONArray()
-        val start = maxOf(0, log.length() - MAX_EVENTS)
+        saveLog(c, log, seq)
+    }
 
-        for (i in start until log.length()) {
-            trimmed.put(log.get(i))
-        }
+    /**
+     * AUDIT BUG-09: harga final dikonfirmasi / total berubah (dari admin web).
+     * Dipanggil Repo.mergeRemote() supaya pelanggan tahu nominal pelunasan berubah.
+     */
+    @Synchronized
+    fun recordPrice(c: Context, o: Order) {
+        val log = readLog(c)
+        val seq = p(c).getInt("seq", 0) + 1
 
-        p(c).edit()
-            .putString("log", trimmed.toString())
-            .putInt("seq", seq)
-            .apply()
+        val title = if (o.priceConfirmed) "Harga final dikonfirmasi" else "Total tagihan diperbarui"
+        val body = "Total #${o.id} kini ${o.total.rp()}. DP ${o.dp.rp()} tidak berubah, " +
+                "sisa pelunasan ${o.remaining.rp()}."
+
+        log.put(
+            JSONObject()
+                .put("id", "e$seq")
+                .put("orderId", o.id)
+                .put("status", o.status.name)
+                .put("step", stepOf(o))
+                .put("title", title)
+                .put("body", body)
+                .put("time", System.currentTimeMillis())
+                .put("seq", seq)
+        )
+
+        saveLog(c, log, seq)
     }
 
     /**
@@ -190,36 +222,27 @@ object NotifStore {
                 .put("seq", seq)
         )
 
-        val trimmed = JSONArray()
-        val start = maxOf(0, log.length() - MAX_EVENTS)
-
-        for (i in start until log.length()) {
-            trimmed.put(log.get(i))
-        }
-
-        p(c).edit()
-            .putString("log", trimmed.toString())
-            .putInt("seq", seq)
-            .apply()
+        saveLog(c, log, seq)
     }
 
-    /** Pastikan keadaan terkini semua pesanan sudah tercatat. */
+    /** Pastikan keadaan terkini pesanan MILIK AKUN INI sudah tercatat. (AUDIT BUG-13) */
     fun sync(c: Context) {
-        Repo.orders.toList().asReversed().forEach { order ->
+        Repo.mine().toList().asReversed().forEach { order ->
             record(c, order)
         }
     }
 
-    /** Seluruh riwayat, terbaru di atas. */
+    /** Riwayat milik akun yang sedang login, terbaru di atas. (AUDIT BUG-13) */
     fun events(c: Context): List<NotifEvent> {
         sync(c)
 
+        val mineIds = Repo.mine().map { it.id }.toSet()
         val log = readLog(c)
         val list = mutableListOf<NotifEvent>()
 
         for (i in 0 until log.length()) {
             fromJson(log.getJSONObject(i))?.let { event ->
-                list.add(event)
+                if (event.orderId in mineIds) list.add(event)
             }
         }
 

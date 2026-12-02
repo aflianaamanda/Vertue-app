@@ -15,6 +15,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.max
 
 /** 0 = tidak ada driver aktif, 1 = driver menuju lokasi jemput, 2 = mobil ke workshop, 3 = diantar kembali */
 fun trackPhase(o: Order): Int = when {
@@ -27,10 +29,12 @@ fun trackPhase(o: Order): Int = when {
 class TrackingActivity : BaseActivity() {
     private var selectedId: String? = null
 
-    // Status driver dari Firebase (dipakai untuk label tombol "Lacak Driver")
+    // Status driver dari Firebase (dipakai untuk label tombol "Lacak Driver" dan ETA)
     private var stopObserve: (() -> Unit)? = null
     private var observedId: String? = null
     private var driverLive = false
+    private var lastPoint: DriverPoint? = null
+    private var shownOrder: Order? = null
 
     private val stepIcons = intArrayOf(
         R.drawable.ic_step_confirm, R.drawable.ic_step_inspect, R.drawable.ic_step_dismantle, R.drawable.ic_step_pattern,
@@ -74,9 +78,12 @@ class TrackingActivity : BaseActivity() {
         stopObserve?.invoke()
         observedId = orderId
         driverLive = false
+        lastPoint = null
         stopObserve = TrackingRepo.observe(orderId) { p ->
             driverLive = p != null && p.active
+            lastPoint = p
             updateTrackButton()
+            shownOrder?.let { refreshEta(it) }
         }
     }
 
@@ -86,7 +93,8 @@ class TrackingActivity : BaseActivity() {
     }
 
     private fun showOrderPicker() {
-        val list = Repo.orders.toList()
+        // AUDIT BUG-13: hanya pesanan milik akun ini
+        val list = Repo.mine()
         val labels = list.map { "#${it.id} · ${it.title} (${it.statusLabel})" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Pilih pesanan")
@@ -99,10 +107,14 @@ class TrackingActivity : BaseActivity() {
     }
 
     private fun bind() {
-        val o = Repo.find(selectedId ?: intent.getStringExtra("id")) ?: Repo.active() ?: Repo.orders.firstOrNull()
+        // AUDIT BUG-13: hanya pesanan milik akun yang sedang login
+        val mine = Repo.mine()
+        val wanted = selectedId ?: intent.getStringExtra("id")
+        val o = mine.firstOrNull { it.id == wanted } ?: Repo.active() ?: mine.firstOrNull()
+        shownOrder = o
 
         val btnPick = findViewById<MaterialButton>(R.id.btnPickOrder)
-        btnPick.visibility = if (Repo.orders.size > 1) View.VISIBLE else View.GONE
+        btnPick.visibility = if (mine.size > 1) View.VISIBLE else View.GONE
         btnPick.text = if (o != null) "Pesanan #${o.id} · Pilih pesanan lain" else "Pilih pesanan"
         btnPick.setOnClickListener { showOrderPicker() }
 
@@ -120,8 +132,7 @@ class TrackingActivity : BaseActivity() {
         content.visibility = View.VISIBLE
         empty.visibility = View.GONE
 
-        // Lacak Driver hanya untuk order yang minta dijemput. Order antar sendiri tetap punya
-        // tahap & foto pengerjaan, tapi tanpa pelacakan driver.
+        // Lacak Driver hanya untuk order yang minta dijemput.
         if (o.isPickup) {
             btnTrack.visibility = View.VISIBLE
             btnTrack.setOnClickListener { go(LiveTrackingActivity::class.java, o.id) }
@@ -139,7 +150,9 @@ class TrackingActivity : BaseActivity() {
         // Kartu produk + detail
         findViewById<TextView>(R.id.tvOrderTitle).text = o.title
         findViewById<TextView>(R.id.tvOrderNote).text = o.note.ifBlank { "Dipesan ${o.created}" }
-        findViewById<TextView>(R.id.tvPrice).text = o.total.rp()
+        // AUDIT BUG-08: selama harga belum final, tampilkan rentang berlabel "Estimasi"
+        findViewById<TextView>(R.id.tvPrice).text =
+            if (o.isEstimate) "Estimasi ${o.estimateRange}" else o.total.rp()
         findViewById<TextView>(R.id.tvOrderId).text = o.id
         findViewById<TextView>(R.id.tvEstimate).text = if (o.estimate == "menyusul") "Menyusul" else o.estimate
 
@@ -150,7 +163,7 @@ class TrackingActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvHint).text = when (o.status) {
             OrderStatus.WAITING_DP      -> "Bayar DP sebelum ${o.dpDeadline} agar pesanan diproses."
             OrderStatus.VERIFYING_DP    -> "Bukti DP sedang diverifikasi petugas."
-            OrderStatus.DP_REJECTED     -> "Bukti DP ditolak${reasonSuffix(o)}. Unggah ulang bukti transfer."
+            OrderStatus.DP_REJECTED     -> "Bukti DP ditolak${reasonSuffix(o)}. Unggah ulang sebelum ${o.dpDeadline}."
             OrderStatus.IN_PROGRESS     ->
                 if (!o.isPickup && o.step == 1) "Antar mobil Anda ke workshop. Pengerjaan dimulai setelah montir menerima mobil."
                 else "Tinggal ${8 - o.step} tahap lagi. Kamu akan dapat notifikasi saat mobil siap."
@@ -165,7 +178,7 @@ class TrackingActivity : BaseActivity() {
         // Pembayaran
         findViewById<TextView>(R.id.tvPayInfo).text = when {
             o.paidFull -> "Lunas"
-            o.dpPaid -> "DP lunas · sisa ${o.remaining.rp()}"
+            o.dpPaid -> "DP lunas · sisa ${o.remaining.rp()}" + if (o.isEstimate) " (estimasi)" else ""
             else -> "DP ${o.dp.rp()} belum dibayar"
         }
         val bill = findViewById<MaterialButton>(R.id.btnBill)
@@ -177,6 +190,39 @@ class TrackingActivity : BaseActivity() {
     }
 
     private fun reasonSuffix(o: Order) = if (o.rejectReason.isNotBlank()) " (alasan: ${o.rejectReason})" else ""
+
+    /**
+     * AUDIT BUG-15: ETA dihitung dari posisi GPS driver di Firebase (jarak ke tujuan / kecepatan,
+     * minimal asumsi 20 km/jam), bukan teks tetap. Tanpa data GPS, tampil "menunggu lokasi driver".
+     */
+    private fun etaText(phase: Int): String {
+        val prefix = if (phase == 2) "Estimasi tiba di workshop" else "Estimasi tiba"
+        val p = lastPoint
+        val pointPhase = when (p?.phase) {
+            "TO_LOCATION" -> 1
+            "TO_WORKSHOP" -> 2
+            "TO_CUSTOMER" -> 3
+            else -> 0
+        }
+        val dLat = p?.destLat
+        val dLng = p?.destLng
+        if (p == null || !p.active || pointPhase != phase || dLat == null || dLng == null) {
+            return "$prefix: menunggu lokasi driver"
+        }
+        if (TrackingRepo.serverNow() - p.ts > 45_000L) return "$prefix: sinyal driver terputus"
+
+        val meters = Geo.distance(p.lat, p.lng, dLat, dLng)
+        if (meters < 100f) return "$prefix: driver sudah dekat"
+        val kmh = max(p.speedMs * 3.6f, 20f)
+        val minutes = ceil(meters / 1000f / kmh * 60f).toInt().coerceAtLeast(1)
+        return "$prefix: ± $minutes menit lagi (${Geo.formatDistance(meters)})"
+    }
+
+    private fun refreshEta(o: Order) {
+        val phase = trackPhase(o)
+        if (o.driver == null || phase == 0) return
+        findViewById<TextView>(R.id.tvEta).text = etaText(phase)
+    }
 
     private fun bindDriver(o: Order) {
         val cardDriver = findViewById<View>(R.id.cardDriver)
@@ -197,11 +243,11 @@ class TrackingActivity : BaseActivity() {
         val tvEta = findViewById<TextView>(R.id.tvEta)
         val btnConfirm = findViewById<MaterialButton>(R.id.btnConfirmPickup)
         tvEta.visibility = View.VISIBLE
+        tvEta.text = etaText(phase)
 
         when (phase) {
             1 -> {
                 tvStatus.text = "Driver sedang menuju lokasi Anda"
-                tvEta.text = "Estimasi tiba: 15 menit lagi"
                 btnConfirm.visibility = View.VISIBLE
                 btnConfirm.text = "Konfirmasi serah terima"
                 btnConfirm.setOnClickListener {
@@ -222,12 +268,10 @@ class TrackingActivity : BaseActivity() {
             }
             2 -> {
                 tvStatus.text = "Mobil dalam perjalanan ke workshop"
-                tvEta.text = "Estimasi tiba di workshop: 20 menit lagi"
                 btnConfirm.visibility = View.GONE
             }
             else -> {
                 tvStatus.text = "Driver sedang mengantar mobil Anda"
-                tvEta.text = "Estimasi tiba di lokasi: 30 menit lagi"
                 btnConfirm.visibility = View.VISIBLE
                 btnConfirm.text = "Mobil sudah diterima"
                 btnConfirm.setOnClickListener {

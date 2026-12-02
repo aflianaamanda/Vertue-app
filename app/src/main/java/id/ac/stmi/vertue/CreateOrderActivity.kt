@@ -25,6 +25,9 @@ class CreateOrderActivity : BaseActivity() {
     private val selected = linkedSetOf<Int>()
     private var pickedDate = ""
 
+    /** Tanggal terpilih dalam ms (awal hari), untuk validasi ulang saat submit. (AUDIT BUG-06) */
+    private var pickedMillis = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_create_order)
@@ -52,6 +55,7 @@ class CreateOrderActivity : BaseActivity() {
         if (saved != null) {
             saved.forEach { if (it in Catalog.items.indices) selected.add(it) }
             pickedDate = savedInstanceState?.getString("date").orEmpty()
+            pickedMillis = savedInstanceState?.getLong("dateMs", 0L) ?: 0L
             if (pickedDate.isNotEmpty()) etDate.setText(pickedDate)
         } else {
             val presetName = intent.getStringExtra("service_name")
@@ -64,11 +68,13 @@ class CreateOrderActivity : BaseActivity() {
         etDate.setOnClickListener {
             val c = Calendar.getInstance()
             val dlg = DatePickerDialog(this, { _, y, m, d ->
-                val cal = Calendar.getInstance().apply { set(y, m, d) }
+                val cal = Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }
+                pickedMillis = cal.timeInMillis
                 pickedDate = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale("id", "ID")).format(cal.time)
                 etDate.setText(pickedDate)
             }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
             dlg.datePicker.minDate = System.currentTimeMillis() - 1000
+            dlg.datePicker.maxDate = maxDateMillis() // AUDIT BUG-06: batas atas tanggal antar
             dlg.show()
         }
 
@@ -80,11 +86,13 @@ class CreateOrderActivity : BaseActivity() {
             val plate = etPlate.text.toString().trim().uppercase()
             val chosen = selected.sorted().map { Catalog.items[it] }
             val priced = chosen.filter { !it.isConsult }
+            // AUDIT BUG-05: alamat hanya diperlukan bila mobil dijemput
+            val pickup = findViewById<CheckBox>(R.id.cbPickup).isChecked
 
             when {
                 !isValidName(name) -> { etName.error = NAME_RULE_MSG; etName.requestFocus() }
                 !Regex("^(\\+62|62|0)8[0-9]{8,12}$").matches(phone) -> { etPhone.error = "Nomor telepon tidak valid"; etPhone.requestFocus() }
-                addr.isEmpty() -> { etAddr.error = "Alamat wajib diisi"; etAddr.requestFocus() }
+                pickup && addr.isEmpty() -> { etAddr.error = "Alamat jemput wajib diisi"; etAddr.requestFocus() }
                 addr.length > 200 || addr.contains('<') || addr.contains('>') -> { etAddr.error = "Alamat maksimal 200 karakter dan tidak boleh memuat < atau >"; etAddr.requestFocus() }
                 car.length < 3 || car.length > 40 || car.contains('<') || car.contains('>') -> { etCar.error = "Merek & tipe mobil 3-40 karakter dan tidak boleh memuat < atau >"; etCar.requestFocus() }
                 etNote.text.length > 200 || etNote.text.contains('<') || etNote.text.contains('>') -> { etNote.error = "Catatan maksimal 200 karakter dan tidak boleh memuat < atau >"; etNote.requestFocus() }
@@ -96,12 +104,15 @@ class CreateOrderActivity : BaseActivity() {
                     showHelp()
                 }
                 pickedDate.isEmpty() -> toast("Pilih tanggal antar mobil")
+                // AUDIT BUG-06: validasi ulang saat submit (tanggal terlalu jauh / sudah lewat)
+                pickedMillis > maxDateMillis() ->
+                    toast("Tanggal antar maksimal $MAX_DAYS_AHEAD hari dari sekarang")
+                pickedMillis < startOfToday() -> toast("Tanggal antar tidak boleh sudah lewat")
                 // AUDIT BUG-07: tanggal hari ini + slot jam yang sudah lewat ditolak
                 isSlotPassed(sp.selectedItem.toString()) ->
                     toast("Jam ${sp.selectedItem} hari ini sudah terlewat. Pilih jam berikutnya atau tanggal lain.")
                 !findViewById<CheckBox>(R.id.cbTerms).isChecked -> toast("Setujui syarat & ketentuan dulu")
                 else -> {
-                    val pickup = findViewById<CheckBox>(R.id.cbPickup).isChecked
                     val total = priced.sumOf { it.basePrice }
                     val range = priced.joinToString(" + ") { it.price }
                     val consult = chosen.filter { it.isConsult }
@@ -134,7 +145,8 @@ class CreateOrderActivity : BaseActivity() {
                         plate = plate,
                         estimateRange = range,
                         customerPhone = StaffStore.normPhone(phone), // AUDIT BUG-14: nomor HP pelanggan disimpan di Order
-                        customerUid = Session.uid(this) // pemilik pesanan, dipakai sinkronisasi cloud
+                        customerUid = Session.uid(this), // pemilik pesanan, dipakai sinkronisasi cloud
+                        dpAmount = total / 2 // AUDIT BUG-09: DP dikunci; harga final nanti hanya mengubah sisa pelunasan
                     )
                     Repo.addOrder(o)
                     go(PaymentActivity::class.java, o.id)
@@ -160,6 +172,21 @@ class CreateOrderActivity : BaseActivity() {
         super.onSaveInstanceState(outState)
         outState.putIntArray("selected", selected.toIntArray())
         outState.putString("date", pickedDate)
+        outState.putLong("dateMs", pickedMillis)
+    }
+
+    /** AUDIT BUG-06: tanggal antar paling jauh [MAX_DAYS_AHEAD] hari dari hari ini (akhir hari). */
+    private fun maxDateMillis(): Long = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, MAX_DAYS_AHEAD)
+        set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private fun startOfToday(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private companion object {
+        const val MAX_DAYS_AHEAD = 90
     }
 
     /**

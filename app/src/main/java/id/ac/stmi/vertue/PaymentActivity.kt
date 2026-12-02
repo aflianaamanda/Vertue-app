@@ -1,26 +1,21 @@
 package id.ac.stmi.vertue
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -33,47 +28,12 @@ class PaymentActivity : BaseActivity() {
     private var proofFile: File? = null
     private lateinit var order: Order
 
-    /** true begitu "Kirim Bukti" ditekan pertama kali (BUG-09). */
+    /** true begitu "Kirim Bukti" ditekan pertama kali. */
     private var submitting = false
 
+    // AUDIT BUG-11: pemilih gambar sistem (GetContent) tidak butuh izin galeri -> dibuka langsung.
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) handlePicked(uri)
-    }
-
-    // ------------------------------------------------------------------
-    // AUDIT TC-09 / TC-10 / TC-13: izin galeri (runtime permission) sebelum memilih bukti transfer
-    // ------------------------------------------------------------------
-
-    private val galleryPermLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            if (hasGalleryAccess()) openGallery() else showPermissionDenied()
-        }
-
-    /** Izin yang diminta: READ_MEDIA_IMAGES (Android 13+) atau READ_EXTERNAL_STORAGE (Android 12 ke bawah). */
-    private fun galleryPermissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= 34 -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-        )
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
-
-    private fun isGranted(p: String) =
-        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
-
-    /** Akses penuh, atau (Android 14+) akses sebagian foto yang dipilih pengguna. */
-    private fun hasGalleryAccess(): Boolean = when {
-        Build.VERSION.SDK_INT >= 34 ->
-            isGranted(Manifest.permission.READ_MEDIA_IMAGES) ||
-                    isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> isGranted(Manifest.permission.READ_MEDIA_IMAGES)
-        else -> isGranted(Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
-
-    /** Dipanggil saat tombol upload ditekan: cek izin dulu, baru buka galeri. */
-    private fun requestGalleryThenOpen() {
-        if (hasGalleryAccess()) openGallery() else galleryPermLauncher.launch(galleryPermissions())
     }
 
     private fun openGallery() {
@@ -84,34 +44,7 @@ class PaymentActivity : BaseActivity() {
         }
     }
 
-    /** Izin ditolak: aplikasi tidak crash, tampilkan penjelasan + opsi meminta ulang / buka Pengaturan. */
-    private fun showPermissionDenied() {
-        val canAskAgain = galleryPermissions().any { shouldShowRequestPermissionRationale(it) }
-        AlertDialog.Builder(this)
-            .setTitle("Izin galeri diperlukan")
-            .setMessage(
-                "Aplikasi membutuhkan akses galeri/foto untuk memilih bukti transfer " +
-                        (if (order.dpPaid) "pelunasan" else "DP") + " Anda. " +
-                        "Tanpa izin ini bukti pembayaran tidak dapat diunggah."
-            )
-            .setPositiveButton(if (canAskAgain) "Minta izin lagi" else "Buka Pengaturan") { _, _ ->
-                if (canAskAgain) galleryPermLauncher.launch(galleryPermissions()) else openAppSettings()
-            }
-            .setNegativeButton("Batal", null)
-            .show()
-    }
-
-    private fun openAppSettings() {
-        try {
-            startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
-            )
-        } catch (e: Exception) {
-            toast("Buka Pengaturan > Aplikasi > Vertue untuk memberi izin")
-        }
-    }
-
-    /** AUDIT BUG-11: tenggat 24 jam terlewati -> pesanan dibatalkan otomatis, bukti tidak dikirim. */
+    /** Tenggat 24 jam terlewati -> pesanan dibatalkan otomatis, bukti tidak dikirim. */
     private fun handleExpired() {
         proofFile?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }?.delete()
         proofFile = null
@@ -137,20 +70,23 @@ class PaymentActivity : BaseActivity() {
 
         val settle = o.dpPaid
 
-        // Ringkasan pembayaran
-        val estimatedRange = o.estimateRange
-        val hasRangeEstimate = estimatedRange.isNotBlank()
+        // Ringkasan pembayaran. AUDIT BUG-09: rentang hanya tampil selama harga belum final.
+        val estimating = o.isEstimate
         findViewById<TextView>(R.id.tvSumOrder).text = "#${o.id}"
         findViewById<TextView>(R.id.tvSumType).text = if (settle) "Pelunasan" else "DP (50%)"
         findViewById<TextView>(R.id.tvSumTotal).text =
-            if (hasRangeEstimate) estimatedRange else o.total.rp()
-        findViewById<TextView>(R.id.tvAmountLbl).text =
-            if (settle) "Sisa pelunasan" else if (hasRangeEstimate) "DP awal (50% batas bawah)" else "Total bayar"
+            if (estimating) o.estimateRange else o.total.rp()
+        findViewById<TextView>(R.id.tvAmountLbl).text = when {
+            settle -> "Sisa pelunasan"
+            estimating -> "DP awal (50% batas bawah)"
+            else -> "Total bayar"
+        }
         findViewById<TextView>(R.id.tvAmount).text = o.payAmount.rp()
         findViewById<TextView>(R.id.tvPayNote).text = when {
-            hasRangeEstimate && !o.priceConfirmed ->
+            estimating ->
                 "Rentang harga masih estimasi. DP dihitung dari batas bawah rentang; harga final dan sisa tagihan dikonfirmasi setelah inspeksi."
-            o.priceConfirmed -> "Harga final telah dikonfirmasi Vertue."
+            o.priceConfirmed ->
+                "Harga final telah dikonfirmasi Vertue: total ${o.total.rp()}, DP ${o.dp.rp()}, sisa pelunasan ${o.remaining.rp()}."
             else -> "Harga bersifat estimasi dan dapat disesuaikan oleh Vertue setelah inspeksi."
         }
 
@@ -171,15 +107,24 @@ class PaymentActivity : BaseActivity() {
         findViewById<View>(R.id.tvAccount).setOnClickListener(copy)
 
         // Upload bukti
-        findViewById<View>(R.id.boxUpload).setOnClickListener { requestGalleryThenOpen() }
+        findViewById<View>(R.id.boxUpload).setOnClickListener { openGallery() }
+
+        // AUDIT BUG-10: pulihkan bukti yang sudah dipilih setelah layar diputar
+        savedInstanceState?.getString("proofPath")?.let { path ->
+            val f = File(path)
+            if (f.exists()) {
+                PhotoUtil.thumb(path, 1280)?.let { bmp ->
+                    proofFile = f
+                    showPreview(bmp)
+                }
+            }
+        }
 
         // Kirim bukti
         findViewById<Button>(R.id.btnSend).setOnClickListener { btn ->
-            // BUG-09: abaikan ketukan berikutnya selama pengiriman pertama diproses
             if (submitting) return@setOnClickListener
 
-            // AUDIT BUG-11: periksa tenggat TEPAT saat tombol ditekan (onResume tidak terpanggil bila layar
-            // dibiarkan terbuka melewati 24 jam)
+            // Periksa tenggat TEPAT saat tombol ditekan
             Repo.expireOverdue()
             if (order.cancelled) {
                 handleExpired()
@@ -202,10 +147,27 @@ class PaymentActivity : BaseActivity() {
         }
     }
 
+    // AUDIT BUG-10: simpan path bukti supaya tidak hilang saat rotasi
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        proofFile?.let { outState.putString("proofPath", it.absolutePath) }
+    }
+
+    private fun showPreview(bmp: Bitmap) {
+        findViewById<ImageView>(R.id.ivPreview).apply {
+            setImageBitmap(bmp)
+            visibility = View.VISIBLE
+        }
+        findViewById<View>(R.id.ivUploadIcon).visibility = View.GONE
+        findViewById<TextView>(R.id.tvUploadHint).apply {
+            text = "Ketuk untuk mengganti foto"
+            visibility = View.VISIBLE
+        }
+    }
+
     /**
      * Baca gambar yang dipilih, perkecil (maks 1280 px), perbaiki rotasi,
      * lalu simpan sebagai JPEG di penyimpanan internal aplikasi.
-     * Tidak ada batas ukuran file asli: foto besar dari kamera tetap bisa diunggah.
      */
     private fun handlePicked(uri: Uri) {
         try {
@@ -241,9 +203,8 @@ class PaymentActivity : BaseActivity() {
                 bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * r).toInt(), (bmp.height * r).toInt(), true)
             }
 
-            // BUG-10: nama berkas unik (pakai timestamp) supaya bukti sebelumnya tidak tertimpa
+            // Nama berkas unik (timestamp) supaya bukti sebelumnya tidak tertimpa
             val dir = File(filesDir, "proofs").apply { mkdirs() }
-            // Bukti DP dan pelunasan disimpan di berkas & kolom terpisah (Order.dpProof vs Order.finalProof) -> TC-13
             val kind = if (order.dpPaid) "PELUNASAN" else "DP"
             val file = File(dir, "BUKTI_${kind}_${order.id}_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
@@ -251,15 +212,7 @@ class PaymentActivity : BaseActivity() {
             proofFile?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }?.delete()
             proofFile = file
 
-            findViewById<ImageView>(R.id.ivPreview).apply {
-                setImageBitmap(bmp)
-                visibility = View.VISIBLE
-            }
-            findViewById<View>(R.id.ivUploadIcon).visibility = View.GONE
-            findViewById<TextView>(R.id.tvUploadHint).apply {
-                text = "Ketuk untuk mengganti foto"
-                visibility = View.VISIBLE
-            }
+            showPreview(bmp)
             toast("Bukti transfer siap dikirim")
         } catch (e: Exception) {
             toast("Gagal memproses gambar")

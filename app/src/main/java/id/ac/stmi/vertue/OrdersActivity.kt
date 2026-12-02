@@ -18,7 +18,6 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.ListView
-import android.widget.PopupMenu
 import android.widget.RadioGroup
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
@@ -36,7 +35,6 @@ class OrdersActivity : BaseActivity() {
         setupBottomNav(R.id.nav_orders)
         applyTopInset(findViewById(R.id.layoutOrdersHeader))
 
-        // BUG-08: tab terakhir dipertahankan saat layar diputar
         tab = savedInstanceState?.getInt("tab", 0) ?: 0
 
         listView = findViewById(R.id.listOrders)
@@ -63,7 +61,6 @@ class OrdersActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Tab tidak lagi berpindah otomatis; tab kosong menampilkan keadaan kosong.
         refresh()
     }
 
@@ -78,9 +75,14 @@ class OrdersActivity : BaseActivity() {
     }
 
     private fun refresh() {
-        adapter.items = Repo.orders.filter { categoryOf(it) == tab }
+        // AUDIT BUG-13: hanya pesanan milik akun yang sedang login
+        adapter.items = Repo.mine().filter { categoryOf(it) == tab }
         adapter.notifyDataSetChanged()
     }
+
+    /** AUDIT BUG-08: selama harga belum final, tampilkan rentang berlabel "Estimasi". */
+    private fun totalText(o: Order): String =
+        if (o.isEstimate) "Estimasi ${o.estimateRange}" else o.total.rp()
 
     override fun onCreateContextMenu(menu: ContextMenu, v: View, info: ContextMenu.ContextMenuInfo?) {
         super.onCreateContextMenu(menu, v, info)
@@ -102,7 +104,7 @@ class OrdersActivity : BaseActivity() {
             }
             R.id.ctx_share -> startActivity(Intent.createChooser(
                 Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, "Pesanan Vertue #${o.id}\n${o.title}\nStatus: ${o.statusLabel}\nTotal: ${o.total.rp()}"),
+                    .putExtra(Intent.EXTRA_TEXT, "Pesanan Vertue #${o.id}\n${o.title}\nStatus: ${o.statusLabel}\n${if (o.isEstimate) "Estimasi" else "Total"}: ${totalText(o).removePrefix("Estimasi ")}"),
                 "Bagikan ringkasan"))
             R.id.ctx_cancel -> confirmCancel(o) { refresh() }
         }
@@ -134,15 +136,16 @@ class OrdersActivity : BaseActivity() {
             v.findViewById<TextView>(R.id.tvOrderNo).text = "Order # ${o.id.removePrefix("ORD-")}"
             v.findViewById<TextView>(R.id.tvDate).text = o.created
 
+            // AUDIT BUG-16: merah hanya untuk gagal/batal. Menunggu & verifikasi memakai warna proses (emas).
             val statusColor = when (o.status) {
-                OrderStatus.CANCELLED, OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED,
-                OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP -> getColor(R.color.red)
+                OrderStatus.CANCELLED, OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED -> getColor(R.color.red)
                 OrderStatus.COMPLETED -> getColor(R.color.green)
                 else -> getColor(R.color.gold_dark)
             }
             val statusText = if (o.inProgress) "${o.statusLabel} (tahap ${o.step}/8)" else o.statusLabel
             v.findViewById<TextView>(R.id.tvRowStatus).text = kv("Status:", statusText, statusColor)
-            v.findViewById<TextView>(R.id.tvRowTotal).text = kv("Total Tagihan:", o.total.rp())
+            v.findViewById<TextView>(R.id.tvRowTotal).text =
+                kv(if (o.isEstimate) "Estimasi Tagihan:" else "Total Tagihan:", totalText(o).removePrefix("Estimasi "))
             v.findViewById<TextView>(R.id.tvRowService).text = kv("Layanan:", o.title)
 
             val primary = v.findViewById<MaterialButton>(R.id.btnPrimary)
@@ -156,7 +159,6 @@ class OrdersActivity : BaseActivity() {
                 else -> { primary.text = "Hubungi"; primary.setOnClickListener { showHelp() } }
             }
 
-            // BUG-07: aturan yang sama dengan menu tekan-lama (o.canCancel)
             cancel.isEnabled = o.canCancel
             cancel.alpha = if (o.canCancel) 1f else 0.35f
             cancel.setOnClickListener { if (o.canCancel) confirmCancel(o) { refresh() } }

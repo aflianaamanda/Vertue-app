@@ -16,7 +16,7 @@ import org.json.JSONObject
  * Aturan:
  *  - Last-write-wins per pesanan, pembandingnya field `updatedAt` (ms).
  *  - Pesanan tanpa customerUid (data demo bawaan aplikasi) TIDAK pernah dikirim.
- *  - Pelanggan hanya menerima pesanan miliknya; petugas dan admin menerima semua.
+ *  - Pelanggan hanya menerima pesanan miliknya; petugas (driver/montir) menerima semua. Admin hanya di web.
  */
 object CloudSync {
     private const val DB_URL = "https://vertue-tracking-default-rtdb.asia-southeast1.firebasedatabase.app"
@@ -100,7 +100,7 @@ object CloudSync {
 
     private fun applyRemote(app: Context, json: JSONObject) {
         val owner = json.optString("customerUid", "")
-        val allowed = StaffSession.isLoggedIn(app) || Session.isAdmin(app) ||
+        val allowed = StaffSession.isLoggedIn(app) ||
                 (owner.isNotEmpty() && owner == Session.uid(app))
         if (!allowed) return
         PhotoSync.watch(app, json.optString("id", "")) // unduh foto driver/montir untuk pesanan ini

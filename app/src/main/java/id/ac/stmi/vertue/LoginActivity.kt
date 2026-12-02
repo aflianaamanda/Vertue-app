@@ -8,9 +8,10 @@ import android.util.Patterns
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.Toast
 import androidx.core.view.WindowCompat
 
-/** Login pelanggan (email + kata sandi). Login petugas ada di StaffLoginActivity. */
+/** Login pelanggan (email + kata sandi, Firebase Auth). Login petugas ada di StaffLoginActivity. */
 class LoginActivity : BaseActivity() {
 
     private var isPasswordVisible = false
@@ -34,8 +35,19 @@ class LoginActivity : BaseActivity() {
             finish()
         }
 
+        // Reset sandi sungguhan: Firebase mengirim email berisi tautan reset
         findViewById<View>(R.id.tvForgot).setOnClickListener {
-            toast("Hubungi workshop untuk mengatur ulang kata sandi")
+            val email = etEmail.text.toString().trim()
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                toast("Isi email Anda di kolom email dulu, lalu ketuk Lupa kata sandi")
+                etEmail.requestFocus()
+            } else {
+                Session.sendReset(email) { err ->
+                    if (isFinishing || isDestroyed) return@sendReset
+                    val msg = err ?: "Jika email terdaftar, tautan reset kata sandi sudah dikirim. Cek juga folder spam."
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
         }
 
         btnToggle.setOnClickListener {
@@ -50,9 +62,9 @@ class LoginActivity : BaseActivity() {
             etPassword.setSelection(etPassword.text.length)
         }
 
-        findViewById<View>(R.id.btnLogin).setOnClickListener {
+        findViewById<View>(R.id.btnLogin).setOnClickListener { btn ->
             val email = etEmail.text.toString().trim()
-            val password = etPassword.text.toString()
+            val password = etPassword.text.toString() // tidak dipangkas (AUDIT BUG-01)
 
             when {
                 email.isEmpty() -> {
@@ -67,15 +79,21 @@ class LoginActivity : BaseActivity() {
                     toast("Harap masukkan kata sandi")
                     etPassword.requestFocus()
                 }
-                !Session.authenticate(this, email, password) -> {
-                    toast("Email atau kata sandi salah")
-                }
                 else -> {
-                    startActivity(
-                        Intent(this, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    )
-                    finish()
+                    btn.isEnabled = false
+                    Session.login(email, password) { err ->
+                        if (isFinishing || isDestroyed) return@login
+                        btn.isEnabled = true
+                        if (err != null) {
+                            toast(err)
+                        } else {
+                            startActivity(
+                                Intent(this, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            )
+                            finish()
+                        }
+                    }
                 }
             }
         }

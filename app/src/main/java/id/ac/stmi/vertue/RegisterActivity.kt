@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.Toast
 import androidx.core.view.WindowCompat
 
 class RegisterActivity : BaseActivity() {
@@ -18,7 +19,6 @@ class RegisterActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Make status bar transparent & edge-to-edge
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
 
@@ -38,26 +38,32 @@ class RegisterActivity : BaseActivity() {
         val btnSocialGoogle = findViewById<View>(R.id.btnSocialGoogle)
         val btnSocialApple = findViewById<View>(R.id.btnSocialApple)
 
-        // Navigation
-        btnBack.setOnClickListener {
-            finish()
-        }
+        btnBack.setOnClickListener { finish() }
 
         tvSignIn.setOnClickListener {
             startActivity(Intent(this, LoginActivity::class.java))
             finish()
         }
 
+        // Reset sandi sungguhan lewat email Firebase
         tvForgot.setOnClickListener {
-            toast("Password reset instructions sent to your email")
+            val email = etEmail.text.toString().trim()
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                toast("Isi email Anda di kolom email dulu, lalu ketuk Lupa kata sandi")
+                etEmail.requestFocus()
+            } else {
+                Session.sendReset(email) { err ->
+                    if (isFinishing || isDestroyed) return@sendReset
+                    val msg = err ?: "Jika email terdaftar, tautan reset kata sandi sudah dikirim. Cek juga folder spam."
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
         }
 
-        // Social Logins
-        btnSocialFb.setOnClickListener { toast("Facebook Sign In selected") }
-        btnSocialGoogle.setOnClickListener { toast("Google Sign In selected") }
-        btnSocialApple.setOnClickListener { toast("Apple Sign In selected") }
+        btnSocialFb.setOnClickListener { toast("Daftar dengan Facebook belum tersedia") }
+        btnSocialGoogle.setOnClickListener { toast("Daftar dengan Google belum tersedia") }
+        btnSocialApple.setOnClickListener { toast("Daftar dengan Apple belum tersedia") }
 
-        // Password visibility toggle
         btnTogglePassword.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
             if (isPasswordVisible) {
@@ -70,64 +76,59 @@ class RegisterActivity : BaseActivity() {
             etPassword.setSelection(etPassword.text.length)
         }
 
-        // Register Action & Validation
-        btnRegister.setOnClickListener {
+        btnRegister.setOnClickListener { btn ->
             val fullName = etFullName.text.toString().trim()
             val email = etEmail.text.toString().trim()
-            val password = etPassword.text.toString().trim()
+            val password = etPassword.text.toString() // tidak dipangkas (AUDIT BUG-01)
 
-            if (fullName.isEmpty()) {
-                toast("Please enter your full name")
-                etFullName.requestFocus()
-                return@setOnClickListener
+            when {
+                fullName.isEmpty() -> {
+                    toast("Harap masukkan nama lengkap")
+                    etFullName.requestFocus()
+                }
+                !isValidName(fullName) -> {
+                    toast(NAME_RULE_MSG)
+                    etFullName.requestFocus()
+                }
+                email.isEmpty() -> {
+                    toast("Harap masukkan email")
+                    etEmail.requestFocus()
+                }
+                !Patterns.EMAIL_ADDRESS.matcher(email).matches() -> {
+                    toast("Format email tidak valid")
+                    etEmail.requestFocus()
+                }
+                password.isEmpty() -> {
+                    toast("Harap masukkan kata sandi")
+                    etPassword.requestFocus()
+                }
+                password.length < MIN_PASSWORD -> {
+                    toast("Kata sandi minimal $MIN_PASSWORD karakter")
+                    etPassword.requestFocus()
+                }
+                !cbAgreeTerms.isChecked -> toast("Setujui syarat & ketentuan dulu")
+                else -> {
+                    btn.isEnabled = false
+                    Session.register(this, fullName, email, password) { err ->
+                        if (isFinishing || isDestroyed) return@register
+                        btn.isEnabled = true
+                        if (err != null) {
+                            toast(err)
+                        } else {
+                            Toast.makeText(
+                                this,
+                                "Pendaftaran berhasil! Kami mengirim email verifikasi ke $email.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            startActivity(
+                                Intent(this, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            )
+                            finish()
+                        }
+                    }
+                }
             }
-
-            // BUG-04: aturan nama sama dengan Buat Pesanan & Pengaturan Akun
-            if (!isValidName(fullName)) {
-                toast(NAME_RULE_MSG)
-                etFullName.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (email.isEmpty()) {
-                toast("Please enter your email")
-                etEmail.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                toast("Please enter a valid email address")
-                etEmail.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (password.isEmpty()) {
-                toast("Please enter a password")
-                etPassword.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (password.length < 6) {
-                toast("Password must be at least 6 characters")
-                etPassword.requestFocus()
-                return@setOnClickListener
-            }
-
-            if (!cbAgreeTerms.isChecked) {
-                toast("Please agree to the Terms & Conditions")
-                return@setOnClickListener
-            }
-
-            // BUG-02: nama + email + kata sandi disimpan sebagai akun terdaftar
-            if (!Session.register(this, fullName, email, password)) {
-                toast("This email is already registered. Please sign in.")
-                etEmail.requestFocus()
-                return@setOnClickListener
-            }
-
-            toast("Registration successful! Welcome to Vertue.")
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
         }
     }
 }
