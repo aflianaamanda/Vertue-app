@@ -16,12 +16,13 @@ const val PAY_DEADLINE_HOURS = 24L
 
 private val ID_LOCALE = Locale("id", "ID")
 
-data class Service(val name: String, val price: Long)
 data class Driver(val name: String, val phone: String, val plate: String)
 
 enum class PaymentStatus { UNPAID, VERIFYING, CONFIRMED, REJECTED }
 
 enum class OrderStatus(val label: String) {
+    /** AUDIT BUG-07: harga masih estimasi, menunggu admin menetapkan harga pasti. Pembayaran DP belum dibuka. */
+    WAITING_PRICE("Menunggu konfirmasi harga"),
     WAITING_DP("Menunggu pembayaran DP"),
     VERIFYING_DP("Menunggu verifikasi DP"),
     DP_REJECTED("Bukti DP ditolak"),
@@ -82,7 +83,9 @@ data class Order(
      */
     var dpAmount: Long = 0L,
     /** Waktu (ms) bukti DP terakhir ditolak. Dipakai untuk tenggat baru 24 jam. 0 = belum pernah. (AUDIT BUG-12) */
-    var rejectedAt: Long = 0L
+    var rejectedAt: Long = 0L,
+    /** Waktu (ms) harga pasti dikonfirmasi admin; tenggat DP 24 jam dihitung dari sini. 0 = belum/tidak berlaku. (AUDIT BUG-07) */
+    var priceConfirmedAt: Long = 0L
 ) {
     val dp: Long get() = if (dpAmount > 0L) dpAmount else total / 2
     val dpPaid: Boolean get() = dpStatus == PaymentStatus.CONFIRMED
@@ -97,6 +100,7 @@ data class Order(
     val status: OrderStatus
         get() = when {
             cancelled -> OrderStatus.CANCELLED
+            dpStatus == PaymentStatus.UNPAID && isEstimate -> OrderStatus.WAITING_PRICE // AUDIT BUG-07
             dpStatus == PaymentStatus.UNPAID -> OrderStatus.WAITING_DP
             dpStatus == PaymentStatus.VERIFYING -> OrderStatus.VERIFYING_DP
             dpStatus == PaymentStatus.REJECTED -> OrderStatus.DP_REJECTED
@@ -114,7 +118,7 @@ data class Order(
      * Selain status pembayaran, cek juga o.driver dan tugas PICKUP di DriverStore.
      */
     val canCancel: Boolean
-        get() = (status == OrderStatus.WAITING_DP || status == OrderStatus.DP_REJECTED) &&
+        get() = (status == OrderStatus.WAITING_PRICE || status == OrderStatus.WAITING_DP || status == OrderStatus.DP_REJECTED) &&
                 driver == null &&
                 DriverStore.find(id, TaskKind.PICKUP) == null
     val progress: Int get() = when { !dpPaid -> 0; done -> 100; else -> step * 100 / 8 }
@@ -122,7 +126,15 @@ data class Order(
 
     /** Titik awal hitung tenggat: waktu pesanan dibuat, atau waktu bukti DP ditolak bila lebih baru. (AUDIT BUG-12) */
     val dpDeadlineBase: Long
-        get() = if (dpStatus == PaymentStatus.REJECTED && rejectedAt > createdAt) rejectedAt else createdAt
+        get() = when {
+            dpStatus == PaymentStatus.REJECTED && rejectedAt > createdAt -> rejectedAt
+            // AUDIT BUG-07: pesanan harga estimasi -> tenggat DP mulai dari saat admin menetapkan harga pasti
+            dpStatus == PaymentStatus.UNPAID && priceConfirmedAt > createdAt -> priceConfirmedAt
+            else -> createdAt
+        }
+
+    /** Tenggat DP sudah punya titik awal yang jelas (pesanan estimasi wajib sudah punya priceConfirmedAt). (AUDIT BUG-07) */
+    val deadlineReady: Boolean get() = estimateRange.isBlank() || priceConfirmedAt > 0L
 
     val dpDeadlineMillis: Long get() = dpDeadlineBase + PAY_DEADLINE_HOURS * 3_600_000L
 
@@ -143,12 +155,6 @@ object Repo {
     val shortSteps = listOf(
         "Dikonfirmasi", "Inspeksi", "Pembongkaran", "Pola", "Penjahitan", "Pemasangan", "Finishing", "Siap diambil"
     )
-    val services = listOf(
-        Service("Lapis Jok Kulit Full (Sedan)", 7_700_000),
-        Service("Lapis Jok Kulit Full (SUV)", 9_450_000),
-        Service("Setir Lapis Kulit", 950_000)
-    )
-
     val drivers = listOf(
         Driver("Budi Santoso", "6281234567891", "B 9988 XYZ"),
         Driver("Agus Pratama", "6281234567892", "B 1122 ABC"),
@@ -273,6 +279,7 @@ object Repo {
         .put("updatedAt", o.updatedAt)
         .put("dpAmount", o.dpAmount)
         .put("rejectedAt", o.rejectedAt)
+        .put("priceConfirmedAt", o.priceConfirmedAt)
 
     internal fun orderFromJson(j: JSONObject): Order {
         val infoArr = j.optJSONArray("info")
@@ -321,7 +328,8 @@ object Repo {
             customerUid = j.optString("customerUid", ""),
             updatedAt = j.optLong("updatedAt", 0L),
             dpAmount = j.optLong("dpAmount", 0L),
-            rejectedAt = j.optLong("rejectedAt", 0L)
+            rejectedAt = j.optLong("rejectedAt", 0L),
+            priceConfirmedAt = j.optLong("priceConfirmedAt", 0L)
         )
     }
 
@@ -339,6 +347,15 @@ object Repo {
         // Kunci DP lama supaya DP yang sudah dibayar tidak ikut berubah dan sisa pelunasan benar.
         if (old != null && remote.dpAmount == 0L && remote.dpStatus != PaymentStatus.UNPAID) {
             remote.dpAmount = if (old.dpAmount > 0L) old.dpAmount else old.dp
+        }
+
+        // AUDIT BUG-07: admin web baru menetapkan harga pasti -> DP = 50% harga pasti dan tenggat 24 jam
+        // dimulai dari sekarang (dicatat hanya di HP pemilik pesanan, sama seperti rejectedAt).
+        if (old != null && remote.priceConfirmed && !old.priceConfirmed && remote.dpStatus == PaymentStatus.UNPAID) {
+            if (remote.dpAmount == 0L || remote.dpAmount == old.dpAmount) remote.dpAmount = remote.total / 2
+            if (remote.priceConfirmedAt == 0L && remote.customerUid.isNotEmpty() && remote.customerUid == Session.uid(c)) {
+                remote.priceConfirmedAt = System.currentTimeMillis()
+            }
         }
 
         // AUDIT BUG-12: bukti DP baru saja ditolak admin web -> tenggat 24 jam dimulai dari sekarang.
@@ -389,7 +406,22 @@ object Repo {
 
     fun expireOverdue() {
         val now = System.currentTimeMillis()
-        val expired = orders.filter { it.dpStatus == PaymentStatus.UNPAID && !it.cancelled && now > it.createdAt + PAY_DEADLINE_HOURS * 3_600_000L }
+
+        // AUDIT BUG-07: harga pasti sudah dikonfirmasi tetapi belum ada titik awal tenggat
+        // (data lama / HP lain) -> mulai hitung 24 jam dari sekarang, hanya di HP pemilik pesanan.
+        for (o in mine()) {
+            if (o.cancelled || o.dpStatus != PaymentStatus.UNPAID) continue
+            if (o.estimateRange.isNotBlank() && o.priceConfirmed && o.priceConfirmedAt == 0L) {
+                o.priceConfirmedAt = now
+                changed(o)
+            }
+        }
+
+        // Pesanan yang masih menunggu konfirmasi harga (WAITING_PRICE) tidak ikut kedaluwarsa
+        val expired = orders.filter {
+            it.dpStatus == PaymentStatus.UNPAID && !it.cancelled && !it.isEstimate &&
+                    it.deadlineReady && now > it.dpDeadlineMillis
+        }
         expired.forEach {
             it.cancelled = true
             changed(it)
@@ -457,12 +489,20 @@ object Repo {
         return true
     }
 
-    /** AUDIT BUG-12: rating & ulasan disimpan pada Order (ikut tersimpan di JSON Repo.orders). */
-    fun saveReview(o: Order, rating: Int, tags: List<String>, text: String) {
+    const val MAX_REVIEW_LENGTH = 300
+
+    /**
+     * AUDIT BUG-12: rating & ulasan disimpan pada Order (ikut tersimpan di JSON Repo.orders).
+     * AUDIT BUG-09: hanya pesanan berstatus COMPLETED yang boleh dinilai; teks ulasan dibatasi
+     * [MAX_REVIEW_LENGTH] karakter dan karakter '<' '>' dibuang. Mengembalikan false bila ditolak.
+     */
+    fun saveReview(o: Order, rating: Int, tags: List<String>, text: String): Boolean {
+        if (o.status != OrderStatus.COMPLETED) return false
         o.rating = rating.coerceIn(1, 5)
         o.reviewTags = tags
-        o.reviewText = text.trim()
+        o.reviewText = text.filterNot { it == '<' || it == '>' }.trim().take(MAX_REVIEW_LENGTH)
         persist()
+        return true
     }
 
     /** Pindah ke tahap berikutnya, isi tanggal mulai tahap, dan langsung simpan (BUG-13, BUG-18). */

@@ -1,4 +1,3 @@
-
 package id.ac.stmi.vertue
 
 import android.content.Context
@@ -28,6 +27,7 @@ object NotifStore {
 
     // Status informasi dianggap sudah dibaca sejak awal.
     private val informational = setOf(
+        OrderStatus.WAITING_PRICE,
         OrderStatus.VERIFYING_DP,
         OrderStatus.VERIFYING_FINAL,
         OrderStatus.COMPLETED,
@@ -40,6 +40,10 @@ object NotifStore {
     /** Judul dan isi notifikasi untuk keadaan pesanan saat ini. */
     private fun describe(o: Order): Pair<String, String> =
         when (o.status) {
+            OrderStatus.WAITING_PRICE ->
+                "Menunggu konfirmasi harga" to
+                        "Admin Vertue sedang menetapkan harga pasti untuk #${o.id}. Anda akan diberi tahu sebelum bisa membayar DP."
+
             OrderStatus.WAITING_DP ->
                 "Menunggu pembayaran DP" to
                         "Bayar DP ${o.dp.rp()} sebelum ${o.dpDeadline} agar #${o.id} diproses."
@@ -139,7 +143,9 @@ object NotifStore {
             if (e.optString("orderId") == o.id) {
                 if (
                     e.optString("status") == o.status.name &&
-                    e.optInt("step", 0) == step
+                    e.optInt("step", 0) == step &&
+                    // AUDIT BUG-13: penolakan ulang dengan alasan berbeda tetap dicatat sebagai peristiwa baru
+                    e.optString("reason", "") == o.rejectReason.trim()
                 ) {
                     return
                 }
@@ -158,6 +164,7 @@ object NotifStore {
                 .put("step", step)
                 .put("title", title)
                 .put("body", body)
+                .put("reason", o.rejectReason.trim())
                 .put("time", System.currentTimeMillis())
                 .put("seq", seq)
         )
@@ -175,8 +182,12 @@ object NotifStore {
         val seq = p(c).getInt("seq", 0) + 1
 
         val title = if (o.priceConfirmed) "Harga final dikonfirmasi" else "Total tagihan diperbarui"
-        val body = "Total #${o.id} kini ${o.total.rp()}. DP ${o.dp.rp()} tidak berubah, " +
-                "sisa pelunasan ${o.remaining.rp()}."
+        // AUDIT BUG-07: sebelum DP dibayar, notifikasi harga pasti berisi nominal DP yang harus dibayar
+        val body = if (!o.dpPaid)
+            "Total #${o.id} kini ${o.total.rp()}. Silakan bayar DP ${o.dp.rp()} sebelum ${o.dpDeadline}."
+        else
+            "Total #${o.id} kini ${o.total.rp()}. DP ${o.dp.rp()} tidak berubah, " +
+                    "sisa pelunasan ${o.remaining.rp()}."
 
         log.put(
             JSONObject()

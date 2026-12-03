@@ -43,6 +43,11 @@ class DriverAlertsActivity : DriverBaseActivity() {
         if (ready) render()
     }
 
+    /** AUDIT BUG-12: notifikasi baru dari Firebase langsung tampil. */
+    override fun onRemoteDataChanged() {
+        if (ready) render()
+    }
+
     private fun iconFor(kind: FeedKind): Int = when (kind) {
         FeedKind.NEW -> R.drawable.ic_notif_clock
         FeedKind.TAKEN -> R.drawable.ic_notif_truck

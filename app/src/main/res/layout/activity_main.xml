@@ -45,6 +45,19 @@
             app:layout_constraintTop_toTopOf="parent"
             app:tint="@color/navy" />
 
+        <!-- AUDIT BUG-13: indikator notifikasi belum dibaca -->
+        <View
+            android:id="@+id/dotBell"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="9dp"
+            android:background="@drawable/dot_red"
+            android:elevation="4dp"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="@id/btnNotif"
+            app:layout_constraintTop_toTopOf="@id/btnNotif" />
+
         <!-- Greeting Subtitle -->
         <TextView
             android:id="@+id/tvGreeting"

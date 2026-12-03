@@ -79,6 +79,10 @@ class LoginActivity : BaseActivity() {
                     toast("Harap masukkan kata sandi")
                     etPassword.requestFocus()
                 }
+                password.isBlank() -> { // AUDIT BUG-03
+                    toast("Kata sandi tidak boleh hanya berisi spasi")
+                    etPassword.requestFocus()
+                }
                 else -> {
                     btn.isEnabled = false
                     Session.login(email, password) { err ->

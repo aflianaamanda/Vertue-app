@@ -17,6 +17,12 @@ class MainActivity : BaseActivity() {
     // Penanda foto terakhir yang dimuat, supaya foto tidak di-decode ulang kalau tidak berubah
     private var photoStamp = -1L
 
+    /** AUDIT BUG-04: cuplikan layanan Beranda diambil dari Catalog.items (satu sumber data dengan Katalog). */
+    private val homeServices: List<CatalogItem> by lazy {
+        listOf("Retrim Jok Kulit Sintetis", "Retrim Jok Kulit Asli Impor", "Setir & Shift-Knob")
+            .mapNotNull { n -> Catalog.items.firstOrNull { it.name == n } }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Session.isLoggedIn(this)) {
@@ -83,14 +89,26 @@ class MainActivity : BaseActivity() {
             findViewById<ProgressBar>(R.id.pbActive).progress = o.progress
         }
 
+        // AUDIT BUG-13: titik indikator notifikasi belum dibaca, seperti Beranda Driver & Montir
+        findViewById<View>(R.id.dotBell)?.visibility =
+            if (NotifStore.unreadCount(this) > 0) View.VISIBLE else View.GONE
+
         // Daftar layanan dibuat sekali saja, tidak dibangun ulang tiap kali halaman tampil
         val list = findViewById<LinearLayout>(R.id.serviceList)
-        if (list.childCount != Repo.services.size) {
+        if (list.childCount != homeServices.size) {
             list.removeAllViews()
-            Repo.services.forEach { s ->
+            homeServices.forEach { s ->
                 val row = LayoutInflater.from(this).inflate(R.layout.item_service_row, list, false)
                 row.findViewById<TextView>(R.id.tvSvcName).text = s.name
-                row.findViewById<TextView>(R.id.tvSvcPrice).text = s.price.rp()
+                row.findViewById<TextView>(R.id.tvSvcPrice).text = s.price
+                // AUDIT BUG-04: baris layanan bisa diketuk -> langsung ke form pesanan dengan layanan terpilih
+                row.isClickable = true
+                row.isFocusable = true
+                row.setOnClickListener {
+                    startActivity(
+                        Intent(this, CreateOrderActivity::class.java).putExtra("service_name", s.name)
+                    )
+                }
                 list.addView(row)
             }
         }

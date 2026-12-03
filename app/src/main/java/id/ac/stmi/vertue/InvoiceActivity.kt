@@ -59,6 +59,8 @@ class InvoiceActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvInvChip).text = o.title
 
         val infoText = when (o.status) {
+            OrderStatus.WAITING_PRICE ->
+                "•  Harga masih estimasi. Pembayaran DP dibuka setelah admin Vertue menetapkan harga pasti."
             OrderStatus.WAITING_DP, OrderStatus.DP_REJECTED ->
                 "•  Bayar DP 50% sebelum ${o.dpDeadline} agar pesanan langsung diproses."
             OrderStatus.COMPLETED, OrderStatus.DELIVERING ->
@@ -90,6 +92,7 @@ class InvoiceActivity : BaseActivity() {
         val pay = findViewById<Button>(R.id.btnPay)
         val (label, enabled) = when (o.status) {
             OrderStatus.CANCELLED       -> "Pesanan dibatalkan" to false
+            OrderStatus.WAITING_PRICE   -> "Menunggu konfirmasi harga" to false
             OrderStatus.VERIFYING_DP    -> "Menunggu verifikasi DP" to false
             OrderStatus.WAITING_DP      -> "Bayar DP" to true
             OrderStatus.DP_REJECTED     -> "Bayar ulang DP" to true

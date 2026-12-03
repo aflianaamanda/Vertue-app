@@ -59,7 +59,13 @@ class PaymentActivity : BaseActivity() {
         order = o
 
         if (!o.canPay) {
-            toast("Pembayaran sedang diverifikasi atau tidak diperlukan")
+            // AUDIT BUG-07: DP belum dibuka selama harga pasti belum ditetapkan admin
+            toast(
+                if (o.status == OrderStatus.WAITING_PRICE)
+                    "Menunggu admin menetapkan harga pasti. Anda akan menerima notifikasi sebelum bisa membayar DP."
+                else
+                    "Pembayaran sedang diverifikasi atau tidak diperlukan"
+            )
             finish()
             return
         }
@@ -145,6 +151,20 @@ class PaymentActivity : BaseActivity() {
             Repo.save(applicationContext)
             showSuccessDialog()
         }
+    }
+
+    /**
+     * AUDIT BUG-08: layar ditutup (Back) sebelum bukti dikirim -> hapus berkas draf di filesDir/proofs.
+     * Rotasi layar tidak ikut menghapus (isFinishing == false), dan bukti yang sudah terkirim tidak disentuh.
+     */
+    override fun onDestroy() {
+        if (isFinishing && !submitting && ::order.isInitialized) {
+            proofFile
+                ?.takeIf { it.absolutePath != order.dpProof && it.absolutePath != order.finalProof }
+                ?.delete()
+            proofFile = null
+        }
+        super.onDestroy()
     }
 
     // AUDIT BUG-10: simpan path bukti supaya tidak hilang saat rotasi

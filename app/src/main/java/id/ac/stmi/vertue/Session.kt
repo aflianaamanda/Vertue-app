@@ -72,24 +72,32 @@ object Session {
 
     // ---------------- aksi (asinkron; [onDone] null = sukses, selain itu pesan kesalahan) ----------------
 
-    fun register(c: Context, name: String, email: String, password: String, onDone: (String?) -> Unit) {
+    /**
+     * AUDIT BUG-02: [onDone] baru dipanggil setelah updateProfile() selesai DAN hasil sendEmailVerification() diketahui.
+     * Parameter kedua = true bila email verifikasi benar-benar terkirim.
+     */
+    fun register(c: Context, name: String, email: String, password: String, onDone: (String?, Boolean) -> Unit) {
         val app = c.applicationContext
         auth.createUserWithEmailAndPassword(normalizedEmail(email), password)
             .addOnCompleteListener { t ->
                 if (!t.isSuccessful) {
-                    onDone(errorText(t.exception, "Format email tidak valid"))
+                    onDone(errorText(t.exception, "Format email tidak valid"), false)
                     return@addOnCompleteListener
                 }
                 val u = auth.currentUser
                 if (u == null) {
-                    onDone("Gagal mendaftar, coba lagi")
+                    onDone("Gagal mendaftar, coba lagi", false)
                     return@addOnCompleteListener
                 }
                 writeProfile(app, u.uid, name.trim(), "", "")
                 u.updateProfile(UserProfileChangeRequest.Builder().setDisplayName(name.trim()).build())
-                u.sendEmailVerification() // email verifikasi dikirim Firebase (tidak memblokir login)
-                CloudSync.pushCustomer(app)
-                onDone(null)
+                    .addOnCompleteListener {
+                        // Nama lokal sudah tersimpan; kegagalan updateProfile tidak membatalkan pendaftaran.
+                        u.sendEmailVerification().addOnCompleteListener { v ->
+                            CloudSync.pushCustomer(app)
+                            onDone(null, v.isSuccessful)
+                        }
+                    }
             }
     }
 
@@ -118,6 +126,10 @@ object Session {
         val mail = u?.email
         if (u == null || mail == null) {
             onDone("Sesi tidak valid. Silakan masuk ulang.")
+            return
+        }
+        if (newPassword.isBlank()) { // AUDIT BUG-03
+            onDone("Kata sandi baru tidak boleh hanya berisi spasi")
             return
         }
         if (newPassword.length < MIN_PASSWORD) {

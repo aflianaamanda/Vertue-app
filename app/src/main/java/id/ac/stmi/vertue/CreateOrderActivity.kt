@@ -1,6 +1,7 @@
 package id.ac.stmi.vertue
 
 import android.app.DatePickerDialog
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,6 +51,13 @@ class CreateOrderActivity : BaseActivity() {
             etAddr.setText(Session.address(this))
         }
         sp.adapter = ArrayAdapter.createFromResource(this, R.array.jam_antar, android.R.layout.simple_spinner_dropdown_item)
+
+        // AUDIT BUG-06: pulihkan pilihan Jemput mobil & slot jam setelah rotasi layar
+        if (savedInstanceState != null) {
+            findViewById<CheckBox>(R.id.cbPickup).isChecked = savedInstanceState.getBoolean("pickup", false)
+            val count = sp.adapter?.count ?: 0
+            if (count > 0) sp.setSelection(savedInstanceState.getInt("timePos", 0).coerceIn(0, count - 1))
+        }
 
         // Pilihan awal: dipulihkan setelah rotasi, atau layanan dari pop-up katalog
         val saved = savedInstanceState?.getIntArray("selected")
@@ -114,8 +123,10 @@ class CreateOrderActivity : BaseActivity() {
                 !findViewById<CheckBox>(R.id.cbTerms).isChecked -> toast("Setujui syarat & ketentuan dulu")
                 else -> {
                     val total = priced.sumOf { it.basePrice }
-                    val range = priced.joinToString(" + ") { it.price }
                     val consult = chosen.filter { it.isConsult }
+                    // AUDIT BUG-05: pesanan campuran diberi tanda "+ Konsultasi" pada rincian tagihan
+                    val range = priced.joinToString(" + ") { it.price } +
+                            if (consult.isNotEmpty()) " + Konsultasi" else ""
 
                     val title = when (chosen.size) {
                         1 -> chosen[0].name
@@ -149,7 +160,19 @@ class CreateOrderActivity : BaseActivity() {
                         dpAmount = total / 2 // AUDIT BUG-09: DP dikunci; harga final nanti hanya mengubah sisa pelunasan
                     )
                     Repo.addOrder(o)
-                    go(PaymentActivity::class.java, o.id)
+                    if (o.isEstimate) {
+                        // AUDIT BUG-07: harga masih estimasi -> tahan di Riwayat Pesanan sampai admin menetapkan harga pasti
+                        Toast.makeText(
+                            this,
+                            "Pesanan terkirim. Pembayaran DP dibuka setelah admin Vertue menetapkan harga pasti.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        startActivity(
+                            Intent(this, OrdersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        )
+                    } else {
+                        go(PaymentActivity::class.java, o.id)
+                    }
                     finish()
                 }
             }
@@ -173,6 +196,9 @@ class CreateOrderActivity : BaseActivity() {
         outState.putIntArray("selected", selected.toIntArray())
         outState.putString("date", pickedDate)
         outState.putLong("dateMs", pickedMillis)
+        // AUDIT BUG-06
+        outState.putBoolean("pickup", findViewById<CheckBox>(R.id.cbPickup).isChecked)
+        outState.putInt("timePos", findViewById<Spinner>(R.id.spTime).selectedItemPosition)
     }
 
     /** AUDIT BUG-06: tanggal antar paling jauh [MAX_DAYS_AHEAD] hari dari hari ini (akhir hari). */
@@ -249,7 +275,8 @@ class CreateOrderActivity : BaseActivity() {
             }
             else -> {
                 val base = priced.sumOf { it.basePrice }
-                tvTotal.text = "Estimasi " + priced.joinToString(" + ") { it.price }
+                tvTotal.text = "Estimasi " + priced.joinToString(" + ") { it.price } +
+                        if (chosen.any { it.isConsult }) " + Konsultasi" else ""
                 tvDp.text = (base / 2).rp()
                 tvRemain.text = "Menunggu harga final"
             }

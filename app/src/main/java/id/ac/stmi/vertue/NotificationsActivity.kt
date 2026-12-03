@@ -45,7 +45,7 @@ class NotificationsActivity : BaseActivity() {
 
     private fun iconFor(st: OrderStatus): Int = when (st) {
         OrderStatus.WAITING_DP -> R.drawable.ic_notif_wallet
-        OrderStatus.VERIFYING_DP, OrderStatus.VERIFYING_FINAL -> R.drawable.ic_notif_clock
+        OrderStatus.WAITING_PRICE, OrderStatus.VERIFYING_DP, OrderStatus.VERIFYING_FINAL -> R.drawable.ic_notif_clock
         OrderStatus.DP_REJECTED, OrderStatus.FINAL_REJECTED -> R.drawable.ic_notif_alert
         OrderStatus.IN_PROGRESS -> R.drawable.ic_notif_build
         OrderStatus.READY, OrderStatus.COMPLETED -> R.drawable.ic_notif_check

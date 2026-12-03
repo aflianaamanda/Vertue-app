@@ -26,6 +26,12 @@ class ActivityDetailSelesai : BaseActivity() {
 
         orderId = intent.getStringExtra("id") ?: run { finish(); return }
         val o = Repo.find(orderId)
+        // AUDIT BUG-09: hanya pesanan berstatus Selesai yang boleh dinilai
+        if (o == null || o.status != OrderStatus.COMPLETED) {
+            toast("Rating hanya bisa diberikan setelah pesanan selesai")
+            finish()
+            return
+        }
         findViewById<TextView>(R.id.tvRatingOrder).text = o?.let { "${it.title} · #${it.id}" } ?: "#$orderId"
 
         stars = listOf(R.id.star1, R.id.star2, R.id.star3, R.id.star4, R.id.star5)
@@ -35,6 +41,7 @@ class ActivityDetailSelesai : BaseActivity() {
         tvStarLabel = findViewById(R.id.tvStarLabel)
         etReview = findViewById(R.id.etReview)
 
+        etReview.filters = arrayOf(android.text.InputFilter.LengthFilter(Repo.MAX_REVIEW_LENGTH)) // AUDIT BUG-09
         stars.forEachIndexed { i, s -> s.setOnClickListener { setRating(i + 1) } }
 
         // AUDIT BUG-12: rating & ulasan dibaca dari objek Order (bukan lagi RatingPrefs terpisah).
@@ -59,13 +66,28 @@ class ActivityDetailSelesai : BaseActivity() {
                 toast("Pesanan tidak ditemukan")
                 return@setOnClickListener
             }
+            if (order.status != OrderStatus.COMPLETED) {
+                toast("Rating hanya bisa diberikan setelah pesanan selesai")
+                return@setOnClickListener
+            }
+            // AUDIT BUG-09: batas panjang ulasan + tolak karakter HTML '<' dan '>'
+            val review = etReview.text.toString()
+            if (review.length > Repo.MAX_REVIEW_LENGTH || review.contains('<') || review.contains('>')) {
+                etReview.error = "Ulasan maksimal ${Repo.MAX_REVIEW_LENGTH} karakter dan tidak boleh memuat < atau >"
+                etReview.requestFocus()
+                return@setOnClickListener
+            }
             // Simpan pada Order -> terbaca modul pesanan dan teragregasi di profil Driver/Montir
-            Repo.saveReview(
+            val saved = Repo.saveReview(
                 order,
                 rating,
                 chips.filter { it.isChecked }.map { it.text.toString() },
-                etReview.text.toString()
+                review
             )
+            if (!saved) {
+                toast("Rating tidak dapat disimpan")
+                return@setOnClickListener
+            }
             toast("Rating terkirim")
             finish()
         }

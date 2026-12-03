@@ -34,10 +34,6 @@ class RegisterActivity : BaseActivity() {
         val tvSignIn = findViewById<View>(R.id.tvSignIn)
         val tvForgot = findViewById<View>(R.id.tvForgot)
 
-        val btnSocialFb = findViewById<View>(R.id.btnSocialFb)
-        val btnSocialGoogle = findViewById<View>(R.id.btnSocialGoogle)
-        val btnSocialApple = findViewById<View>(R.id.btnSocialApple)
-
         btnBack.setOnClickListener { finish() }
 
         tvSignIn.setOnClickListener {
@@ -60,9 +56,9 @@ class RegisterActivity : BaseActivity() {
             }
         }
 
-        btnSocialFb.setOnClickListener { toast("Daftar dengan Facebook belum tersedia") }
-        btnSocialGoogle.setOnClickListener { toast("Daftar dengan Google belum tersedia") }
-        btnSocialApple.setOnClickListener { toast("Daftar dengan Apple belum tersedia") }
+        // AUDIT BUG-03: login sosial belum didukung -> bagian "Atau lanjutkan dengan" disembunyikan
+        listOf(R.id.lineLeft, R.id.lineRight, R.id.tvOrContinue, R.id.layoutSocialButtons)
+            .forEach { findViewById<View>(it).visibility = View.GONE }
 
         btnTogglePassword.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
@@ -102,6 +98,10 @@ class RegisterActivity : BaseActivity() {
                     toast("Harap masukkan kata sandi")
                     etPassword.requestFocus()
                 }
+                password.isBlank() -> { // AUDIT BUG-03: sandi hanya spasi ditolak
+                    toast("Kata sandi tidak boleh hanya berisi spasi")
+                    etPassword.requestFocus()
+                }
                 password.length < MIN_PASSWORD -> {
                     toast("Kata sandi minimal $MIN_PASSWORD karakter")
                     etPassword.requestFocus()
@@ -109,17 +109,18 @@ class RegisterActivity : BaseActivity() {
                 !cbAgreeTerms.isChecked -> toast("Setujui syarat & ketentuan dulu")
                 else -> {
                     btn.isEnabled = false
-                    Session.register(this, fullName, email, password) { err ->
+                    Session.register(this, fullName, email, password) { err, verificationSent ->
                         if (isFinishing || isDestroyed) return@register
                         btn.isEnabled = true
                         if (err != null) {
                             toast(err)
                         } else {
-                            Toast.makeText(
-                                this,
-                                "Pendaftaran berhasil! Kami mengirim email verifikasi ke $email.",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            // AUDIT BUG-02: pesan sesuai hasil pengiriman email verifikasi yang sebenarnya
+                            val msg = if (verificationSent)
+                                "Pendaftaran berhasil! Kami mengirim email verifikasi ke $email."
+                            else
+                                "Pendaftaran berhasil, tetapi email verifikasi belum terkirim. Periksa koneksi internet Anda."
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                             startActivity(
                                 Intent(this, MainActivity::class.java)
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

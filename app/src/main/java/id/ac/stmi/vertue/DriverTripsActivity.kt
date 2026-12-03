@@ -34,6 +34,11 @@ class DriverTripsActivity : DriverBaseActivity() {
         if (ready) render()
     }
 
+    /** AUDIT BUG-12: tugas baru dari admin web / driver lain langsung muncul tanpa membuka ulang layar. */
+    override fun onRemoteDataChanged() {
+        if (ready) render()
+    }
+
     private fun styleTab(tv: TextView, selected: Boolean) {
         if (selected) {
             tv.setBackgroundResource(R.drawable.bg_pill_navy)

@@ -22,12 +22,21 @@ data class CatalogItem(
     /** Angka terendah dari rentang harga katalog, dipakai sebagai dasar DP estimasi. 0 = konsultasi. */
     val basePrice: Long
         get() {
-            val amount = Regex("""(\d+)""").find(price)?.value?.toLongOrNull() ?: return 0L
-            return when {
-                price.contains("jt", ignoreCase = true) -> amount * 1_000_000L
-                price.contains("rb", ignoreCase = true) -> amount * 1_000L
-                else -> amount
+            if (isConsult) return 0L
+            // AUDIT BUG-05: angka pertama boleh berisi pemisah ribuan (1.500.000) atau desimal (2,5 / 2.5)
+            val token = Regex("""\d+(?:[.,]\d+)*""").find(price)?.value ?: return 0L
+            val cleaned = if (Regex("""\d{1,3}(\.\d{3})+""").matches(token)) {
+                token.replace(".", "")          // titik = pemisah ribuan
+            } else {
+                token.replace(',', '.')          // koma/titik = desimal
             }
+            val amount = cleaned.toDoubleOrNull() ?: return 0L
+            val multiplier = when {
+                price.contains("jt", ignoreCase = true) -> 1_000_000.0
+                price.contains("rb", ignoreCase = true) -> 1_000.0
+                else -> 1.0
+            }
+            return Math.round(amount * multiplier)
         }
 }
 

@@ -107,16 +107,19 @@ class ActivitySetting : BaseActivity() {
         when {
             !isValidName(name) -> fail(etName, NAME_RULE_MSG)
             !Patterns.EMAIL_ADDRESS.matcher(email).matches() -> fail(etEmail, "Format email tidak valid, contoh: user@gmail.com")
-            !isValidPhone(phone) -> fail(etPhone, "Nomor HP tidak valid, contoh: 081234567890")
+            // AUDIT BUG-14: nomor HP opsional (akun baru dari registrasi belum punya nomor); divalidasi hanya bila diisi
+            phone.isNotEmpty() && !isValidPhone(phone) ->
+                fail(etPhone, "Nomor HP tidak valid, contoh: 081234567890 (boleh dikosongkan)")
             // AUDIT BUG-17: alamat opsional di profil
             address.length > 200 || address.contains('<') || address.contains('>') ->
                 fail(etAddress, "Alamat maksimal 200 karakter dan tidak boleh memuat < atau >")
             else -> {
-                Session.saveProfile(this, name, phone, address)
                 // AUDIT BUG-18: ganti email wajib kata sandi + verifikasi lewat email baru
                 if (Session.normalizedEmail(email) != Session.email(this)) {
-                    askPasswordThenChangeEmail(email)
+                    // AUDIT BUG-14: profil baru disimpan SETELAH konfirmasi kata sandi berhasil
+                    askPasswordThenChangeEmail(email, name, phone, address)
                 } else {
+                    Session.saveProfile(this, name, phone, address)
                     toast("Perubahan disimpan")
                     setResult(RESULT_OK)
                     finish()
@@ -125,7 +128,7 @@ class ActivitySetting : BaseActivity() {
         }
     }
 
-    private fun askPasswordThenChangeEmail(newEmail: String) {
+    private fun askPasswordThenChangeEmail(newEmail: String, name: String, phone: String, address: String) {
         val input = EditText(this).apply {
             hint = "Kata sandi saat ini"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -137,7 +140,10 @@ class ActivitySetting : BaseActivity() {
             .setMessage("Untuk mengganti email, masukkan kata sandi Anda saat ini. Tautan verifikasi akan dikirim ke email baru.")
             .setView(input)
             .setPositiveButton("Lanjutkan", null)
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Batal") { _, _ ->
+                // AUDIT BUG-14: dibatalkan -> tidak ada data profil yang ditimpa
+                toast("Perubahan dibatalkan, data profil tidak diubah")
+            }
             .create()
         dialog.setOnShowListener {
             val ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -149,6 +155,8 @@ class ActivitySetting : BaseActivity() {
                 }
                 ok.isEnabled = false
                 Session.changeEmail(pw, newEmail) { err ->
+                    // AUDIT BUG-14: simpan profil hanya bila konfirmasi sandi + permintaan ganti email berhasil
+                    if (err == null) Session.saveProfile(applicationContext, name, phone, address)
                     if (isFinishing || isDestroyed) return@changeEmail
                     ok.isEnabled = true
                     if (err != null) {
@@ -177,6 +185,7 @@ class ActivitySetting : BaseActivity() {
 
         when {
             old.isEmpty() -> fail(etOldPass, "Masukkan kata sandi saat ini")
+            new.isBlank() -> fail(etNewPass, "Kata sandi baru tidak boleh hanya berisi spasi") // AUDIT BUG-03
             new.length < MIN_PASSWORD -> fail(etNewPass, "Kata sandi baru minimal $MIN_PASSWORD karakter")
             new != confirm -> fail(etConfirmPass, "Konfirmasi kata sandi tidak sama")
             else -> {

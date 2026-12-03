@@ -35,6 +35,9 @@ class DriverTaskActivity : BaseActivity() {
     private var pendingKey: String? = null
     private var pendingPath: String? = null
 
+    /** true begitu dialog penutup tugas tampil, supaya tidak muncul dua kali. (AUDIT BUG-11) */
+    private var closing = false
+
     // Koordinat alamat customer (hasil geocode), disimpan supaya tidak dicari berulang
     private var custDest: Pair<Double, Double>? = null
     private var destResolving = false
@@ -49,6 +52,10 @@ class DriverTaskActivity : BaseActivity() {
             DriverStore.setPhoto(task, key, path)
             renderPhotos()
             renderActions()
+        } else if (path != null) {
+            // AUDIT BUG-12: kamera dibatalkan -> hapus berkas sisa (kecuali foto lama yang sudah terdaftar)
+            val registered = key != null && ::task.isInitialized && task.photos[key] == path
+            if (!registered) File(path).delete()
         }
         pendingKey = null
         pendingPath = null
@@ -107,15 +114,49 @@ class DriverTaskActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Customer membatalkan order saat driver masih di jalan -> tugas otomatis berakhir
-        if (::task.isInitialized && task.isActive && order.cancelled) {
+        if (!::task.isInitialized) return
+        reloadFromStore()
+        checkExternalClose()
+    }
+
+    /** Data dari Firebase menggantikan objek Order/DriverTask lama, jadi referensi layar ini harus diambil ulang. */
+    private fun reloadFromStore() {
+        Repo.find(order.id)?.let { order = it }
+        DriverStore.find(order.id, task.kind)?.let { task = it }
+    }
+
+    /**
+     * Tugas berakhir karena perubahan dari pihak lain. Mengembalikan true bila layar ini sedang ditutup.
+     * - Customer membatalkan order saat driver masih di jalan.
+     * - AUDIT BUG-11: customer mengonfirmasi mobil sudah diterima (tugas antar balik selesai).
+     */
+    private fun checkExternalClose(): Boolean {
+        if (closing) return true
+        if (task.isActive && order.cancelled) {
             endTracking()
             DriverStore.fail(task, order)
             finishWith(
                 "Order dibatalkan customer",
                 "Customer membatalkan order ini. Anda bebas menerima tugas lain."
             )
+            return true
         }
+        if (task.kind == TaskKind.RETURN && task.phase == Phase.DELIVERED) {
+            DriverLocationService.stop(this)
+            finishWith(
+                "Mobil sudah diterima",
+                "Customer mengonfirmasi mobil sudah diterima. Tugas antar balik selesai dan Anda bebas menerima tugas lain."
+            )
+            return true
+        }
+        return false
+    }
+
+    /** AUDIT BUG-11/12: layar tugas ikut diperbarui saat data dari Firebase berubah. */
+    override fun onRemoteDataChanged() {
+        if (!::task.isInitialized || closing) return
+        reloadFromStore()
+        if (!checkExternalClose()) render()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -383,6 +424,9 @@ class DriverTaskActivity : BaseActivity() {
         try {
             takePhoto.launch(uri)
         } catch (e: Exception) {
+            // AUDIT BUG-12: reset state supaya tidak ada pendingKey/pendingPath yang menggantung
+            pendingKey = null
+            pendingPath = null
             toast("Kamera tidak tersedia")
         }
     }
@@ -397,6 +441,7 @@ class DriverTaskActivity : BaseActivity() {
     }
 
     private fun finishWith(title: String, msg: String) {
+        closing = true
         AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(msg)

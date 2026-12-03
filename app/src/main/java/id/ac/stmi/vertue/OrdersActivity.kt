@@ -69,7 +69,7 @@ class OrdersActivity : BaseActivity() {
     }
 
     private fun categoryOf(o: Order): Int = when (o.status) {
-        OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP, OrderStatus.DP_REJECTED -> 0
+        OrderStatus.WAITING_PRICE, OrderStatus.WAITING_DP, OrderStatus.VERIFYING_DP, OrderStatus.DP_REJECTED -> 0
         OrderStatus.COMPLETED, OrderStatus.CANCELLED -> 2
         else -> 1
     }

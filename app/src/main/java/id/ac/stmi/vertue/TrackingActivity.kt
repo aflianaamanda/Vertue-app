@@ -161,6 +161,7 @@ class TrackingActivity : BaseActivity() {
         findViewById<ProgressBar>(R.id.pbTrack).progress = stage * 100 / 8
 
         findViewById<TextView>(R.id.tvHint).text = when (o.status) {
+            OrderStatus.WAITING_PRICE   -> "Pesanan terkirim. Admin Vertue akan menetapkan harga pasti; Anda mendapat notifikasi sebelum bisa membayar DP."
             OrderStatus.WAITING_DP      -> "Bayar DP sebelum ${o.dpDeadline} agar pesanan diproses."
             OrderStatus.VERIFYING_DP    -> "Bukti DP sedang diverifikasi petugas."
             OrderStatus.DP_REJECTED     -> "Bukti DP ditolak${reasonSuffix(o)}. Unggah ulang sebelum ${o.dpDeadline}."
@@ -177,6 +178,7 @@ class TrackingActivity : BaseActivity() {
 
         // Pembayaran
         findViewById<TextView>(R.id.tvPayInfo).text = when {
+            o.status == OrderStatus.WAITING_PRICE -> "Menunggu konfirmasi harga pasti dari admin"
             o.paidFull -> "Lunas"
             o.dpPaid -> "DP lunas · sisa ${o.remaining.rp()}" + if (o.isEstimate) " (estimasi)" else ""
             else -> "DP ${o.dp.rp()} belum dibayar"
@@ -247,10 +249,23 @@ class TrackingActivity : BaseActivity() {
 
         when (phase) {
             1 -> {
-                tvStatus.text = "Driver sedang menuju lokasi Anda"
-                btnConfirm.visibility = View.VISIBLE
+                // AUDIT BUG-10: konfirmasi serah terima hanya muncul setelah driver tiba dan 5 foto wajib lengkap
+                val ready = DriverStore.pickupPhotosComplete(o)
+                val arrived = DriverStore.find(o.id, TaskKind.PICKUP)?.phase.let {
+                    it != null && it != Phase.TO_LOCATION
+                }
+                tvStatus.text = when {
+                    ready -> "Driver sudah tiba dan foto kondisi mobil lengkap"
+                    arrived -> "Driver sudah tiba, sedang memotret kondisi mobil"
+                    else -> "Driver sedang menuju lokasi Anda"
+                }
+                btnConfirm.visibility = if (ready) View.VISIBLE else View.GONE
                 btnConfirm.text = "Konfirmasi serah terima"
                 btnConfirm.setOnClickListener {
+                    if (!DriverStore.pickupPhotosComplete(o)) {
+                        toast("Konfirmasi baru bisa dilakukan setelah driver tiba dan mengunggah 5 foto kondisi mobil")
+                        return@setOnClickListener
+                    }
                     AlertDialog.Builder(this)
                         .setTitle("Konfirmasi Penjemputan")
                         .setMessage("Apakah driver sudah menjemput mobil Anda?")
@@ -279,7 +294,8 @@ class TrackingActivity : BaseActivity() {
                         .setTitle("Konfirmasi Penerimaan")
                         .setMessage("Apakah mobil sudah Anda terima?")
                         .setPositiveButton("Ya, Sudah") { _, _ ->
-                            Repo.markDelivered(o) // pesanan selesai + disimpan langsung
+                            // AUDIT BUG-11: pesanan selesai + tugas antar balik driver ditutup + GPS/tracking dihentikan
+                            DriverStore.confirmDeliveredByCustomer(o)
                             toast("Terima kasih! Pesanan selesai.")
                             bind()
                         }

@@ -7,6 +7,7 @@ import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
 
@@ -55,10 +56,24 @@ class StaffLoginActivity : BaseActivity() {
                 return@setOnClickListener
             }
 
+            // AUDIT BUG-01: akun yang sedang terkunci diberi tahu sisa waktunya (sandi benar pun tetap ditolak)
+            val lockedBefore = StaffStore.lockRemainingMs(this, id)
+            if (lockedBefore > 0L) {
+                showLocked(lockedBefore)
+                return@setOnClickListener
+            }
+
             val staff = StaffStore.authenticate(this, id, password)
             if (staff == null) {
-                toast("ID petugas atau kata sandi salah")
-                etPassword.requestFocus()
+                // Percobaan gagal ke-5 baru saja memicu penguncian
+                val lockedNow = StaffStore.lockRemainingMs(this, id)
+                if (lockedNow > 0L) {
+                    showLocked(lockedNow)
+                } else {
+                    val left = (StaffStore.MAX_FAILED_ATTEMPTS - StaffStore.failedAttempts(this, id)).coerceAtLeast(0)
+                    toast("ID petugas atau kata sandi salah. Sisa percobaan: $left")
+                    etPassword.requestFocus()
+                }
                 return@setOnClickListener
             }
 
@@ -66,6 +81,19 @@ class StaffLoginActivity : BaseActivity() {
             toast("Selamat datang, ${staff.name.substringBefore(' ')}!")
             goHome(staff)
         }
+    }
+
+    /** AUDIT BUG-01: pesan penguncian akun beserta sisa waktu tunggu (menit/detik). */
+    private fun showLocked(remainingMs: Long) {
+        val totalSec = (remainingMs + 999L) / 1000L
+        val min = totalSec / 60
+        val sec = totalSec % 60
+        val wait = if (min > 0) "$min menit $sec detik" else "$sec detik"
+        Toast.makeText(
+            this,
+            "Terlalu banyak percobaan gagal. Akun dikunci sementara, coba lagi dalam $wait.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     /** Role dari database menentukan halaman: driver -> halaman driver, montir -> halaman montir. */

@@ -1,6 +1,7 @@
 package id.ac.stmi.vertue
 
 import android.content.Context
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,6 +91,10 @@ object DriverStore {
         val idx = tasks.indexOfFirst { it.orderId == remote.orderId && it.kind == remote.kind }
         if (idx >= 0 && tasks[idx].updatedAt >= remote.updatedAt) return false
         if (idx >= 0) tasks[idx] = remote else tasks.add(remote)
+        // AUDIT BUG-11: tugas ditutup dari HP lain (mis. pelanggan konfirmasi mobil diterima) -> matikan GPS di HP ini
+        if (!remote.isActive && DriverLocationService.runningOrder == remote.orderId) {
+            DriverLocationService.stop(c)
+        }
         CloudSync.markSynced("tasks", remote, this::taskKey, this::remoteJson)
         appCtx?.let { saveLocal(it) } // lokal saja, jangan dikirim balik
         return true
@@ -170,6 +175,29 @@ object DriverStore {
             if (o.status == OrderStatus.DELIVERING && find(o.id, TaskKind.RETURN) == null) out.add(o to TaskKind.RETURN)
         }
         return out
+    }
+
+    /**
+     * AUDIT BUG-10: true bila driver sudah tiba di lokasi pelanggan DAN 5 foto wajib kondisi mobil sudah ada
+     * (di HP driver atau sudah tersinkron lewat Firebase). Dipakai pelanggan sebelum boleh konfirmasi serah terima.
+     */
+    fun pickupPhotosComplete(o: Order): Boolean {
+        val t = find(o.id, TaskKind.PICKUP) ?: return false
+        if (t.phase == Phase.TO_LOCATION || t.phase == Phase.FAILED) return false
+        val done = PHOTO_SLOTS.take(REQUIRED_PHOTOS).count { (key, _) ->
+            t.photos[key]?.let { File(it).exists() } == true || PhotoSync.driverPhoto(o.id, key) != null
+        }
+        return done >= REQUIRED_PHOTOS
+    }
+
+    /**
+     * AUDIT BUG-11: pelanggan menekan "Mobil sudah diterima". Pesanan ditandai diterima, tugas antar balik driver
+     * yang masih aktif ikut ditutup (Phase.DELIVERED) supaya driver bebas, dan data live tracking di Firebase dihapus.
+     */
+    fun confirmDeliveredByCustomer(o: Order) {
+        val t = find(o.id, TaskKind.RETURN)
+        if (t != null && t.isActive) deliver(t, o) else Repo.markDelivered(o)
+        TrackingRepo.clear(o.id)
     }
 
     /** Jemput sudah selesai (diserahkan / gagal): tracking driver di sisi pelanggan berhenti. */
