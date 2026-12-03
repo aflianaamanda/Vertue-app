@@ -348,9 +348,9 @@ class MontirTaskActivity : MontirBaseActivity() {
             JobState.START -> "Mulai ${Repo.steps[FIRST_WORK_STEP - 1]}"
             else -> "Selesaikan ${Repo.steps[order.step - 1]}"
         }
-        val enabled = st != JobState.WORKING || MontirStore.photoCount(order.id, order.step) >= 1
-        primary.isEnabled = enabled
-        primary.alpha = if (enabled) 1f else 0.45f
+        // Selalu aktif; kalau foto proses belum ada, onPrimary() memberi tahu saat ditekan.
+        primary.isEnabled = true
+        primary.alpha = 1f
     }
 
     private fun onPrimary() {

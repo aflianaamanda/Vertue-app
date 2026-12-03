@@ -292,13 +292,10 @@ class DriverTaskActivity : BaseActivity() {
             Phase.TO_CUSTOMER -> "Mobil sudah diserahkan ke customer"
             else -> ""
         }
-        val ready = when (p) {
-            Phase.PHOTOS -> requiredDone() >= REQUIRED_PHOTOS
-            Phase.TO_WORKSHOP -> Geo.DEMO_MODE || mapView.arrived
-            else -> true
-        }
-        primary.isEnabled = ready
-        primary.alpha = if (ready) 1f else 0.45f
+        // Tombol utama selalu aktif (tidak abu-abu). Syarat tiap tahap dicek saat ditekan,
+        // lalu driver diberi tahu apa yang kurang.
+        primary.isEnabled = true
+        primary.alpha = 1f
 
         // Fitur "gagal jemput" dihapus (customer membatalkan -> tugas berakhir otomatis, lihat onResume).
         // Tombol sekunder dipakai untuk menghubungi customer (AUDIT BUG-14: nomor HP asli dari pesanan).
@@ -323,8 +320,9 @@ class DriverTaskActivity : BaseActivity() {
                 render()
             }
             Phase.PHOTOS -> {
-                if (requiredDone() < REQUIRED_PHOTOS) {
-                    toast("Lengkapi 5 foto wajib dulu")
+                val done = requiredDone()
+                if (done < REQUIRED_PHOTOS) {
+                    toast("Foto wajib baru $done dari $REQUIRED_PHOTOS. Lengkapi dulu ya")
                 } else {
                     DriverStore.startToWorkshop(task, order)
                     toast("Status: Dalam perjalanan ke workshop")
@@ -332,13 +330,17 @@ class DriverTaskActivity : BaseActivity() {
                 }
             }
             Phase.TO_WORKSHOP -> {
-                if (!Geo.DEMO_MODE && !mapView.arrived) {
-                    toast("Anda belum tiba di titik workshop")
-                    return
+                // Tidak perlu menunggu GPS masuk radius workshop. Kalau GPS belum di titik workshop,
+                // driver cukup mengonfirmasi sekali.
+                if (mapView.arrived) {
+                    completeHandOver()
+                } else {
+                    confirm(
+                        "Sudah sampai di workshop?",
+                        "GPS belum mendeteksi Anda di titik ${LiveTrackingActivity.WORKSHOP_NAME}. Lanjutkan hanya jika mobil sudah benar-benar sampai.",
+                        "Ya, sudah sampai"
+                    ) { completeHandOver() }
                 }
-                endTracking()
-                DriverStore.handOver(task, order)
-                finishWith("Tugas jemput selesai", "Mobil sudah sampai di workshop. Anda bebas menerima tugas lain.")
             }
             Phase.TO_CUSTOMER -> confirm(
                 "Mobil sudah diserahkan?",
@@ -351,6 +353,12 @@ class DriverTaskActivity : BaseActivity() {
             }
             else -> {}
         }
+    }
+
+    private fun completeHandOver() {
+        endTracking()
+        DriverStore.handOver(task, order)
+        finishWith("Tugas jemput selesai", "Mobil sudah sampai di workshop. Anda bebas menerima tugas lain.")
     }
 
     /** Buka aplikasi peta: ke workshop saat fase menuju workshop, selain itu ke alamat customer. */
