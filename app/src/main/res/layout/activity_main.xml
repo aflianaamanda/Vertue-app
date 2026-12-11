@@ -248,10 +248,14 @@
                     android:id="@+id/tvOverviewFilter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Minggu Ini ▾"
-                    android:textColor="@color/muted"
+                    android:padding="6dp"
+                    android:text="Selengkapnya"
+                    android:textColor="@color/gold_dark"
                     android:textSize="12sp"
+                    android:textStyle="bold"
                     app:layout_constraintBottom_toBottomOf="@id/tvOverviewHeader"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="@id/tvOverviewHeader" />
@@ -272,24 +276,27 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvMetric1Label"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
-                            android:text="Detailing"
+                            android:text="Progres"
                             android:textColor="@color/muted"
                             android:textSize="11sp" />
 
                         <TextView
+                            android:id="@+id/tvMetric1Val"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:fontFamily="sans-serif-medium"
-                            android:text="98%"
+                            android:text="0%"
                             android:textColor="@color/navy"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvMetric1Sub"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
@@ -312,28 +319,35 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvMetric2Label"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
-                            android:text="Coating"
+                            android:text="Tahap"
                             android:textColor="@color/muted"
                             android:textSize="11sp" />
 
                         <TextView
+                            android:id="@+id/tvMetric2Val"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:fontFamily="sans-serif-medium"
-                            android:text="3 Lapis"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text="Selesai"
                             android:textColor="@color/navy"
                             android:textSize="20sp"
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvMetric2Sub"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
-                            android:text="Ceramic 9H"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text="Vertue Concept"
                             android:textColor="@color/soft_gold"
                             android:textSize="11sp"
                             android:textStyle="bold" />
@@ -352,6 +366,7 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvMetric3Label"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
@@ -360,6 +375,7 @@
                             android:textSize="11sp" />
 
                         <TextView
+                            android:id="@+id/tvMetric3Val"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -370,6 +386,7 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvMetric3Sub"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"

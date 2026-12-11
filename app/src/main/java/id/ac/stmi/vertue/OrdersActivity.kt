@@ -35,7 +35,8 @@ class OrdersActivity : BaseActivity() {
         setupBottomNav(R.id.nav_orders)
         applyTopInset(findViewById(R.id.layoutOrdersHeader))
 
-        tab = savedInstanceState?.getInt("tab", 0) ?: 0
+        // Tab awal bisa dikirim dari Beranda (1 = Diproses); setelah rotasi layar pakai tab yang tersimpan
+        tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0)
 
         listView = findViewById(R.id.listOrders)
         listView.adapter = adapter

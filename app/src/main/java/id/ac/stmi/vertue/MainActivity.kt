@@ -42,6 +42,10 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.btnNotif)?.setOnClickListener { go(NotificationsActivity::class.java) }
         findViewById<View>(R.id.ivAvatar)?.setOnClickListener { go(ProfileActivity::class.java) }
         findViewById<View>(R.id.tvAllServices).setOnClickListener { go(ServicesActivity::class.java) }
+        // Ringkasan Perawatan -> Selengkapnya: buka Pesanan Saya di tab "Diproses"
+        findViewById<View>(R.id.tvOverviewFilter).setOnClickListener {
+            startActivity(Intent(this, OrdersActivity::class.java).putExtra("tab", 1))
+        }
         findViewById<View>(R.id.tvSeeProgress).setOnClickListener { go(TrackingActivity::class.java, Repo.active()?.id) }
         findViewById<View>(R.id.btnInvoice).setOnClickListener {
             // AUDIT BUG-13: hanya pesanan milik akun yang sedang login
@@ -76,6 +80,24 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    /**
+     * Ringkasan Perawatan (realtime): angka mengikuti pesanan aktif milik akun ini.
+     * Dipanggil dari bind(), yang jalan tiap onResume dan tiap data pesanan berubah dari Firebase.
+     */
+    private fun bindOverview() {
+        val o = Repo.active()
+        val hasDone = Repo.mine().any { it.status == OrderStatus.COMPLETED }
+
+        findViewById<TextView>(R.id.tvMetric1Val).text = if (o != null) "${o.progress}%" else "0%"
+        findViewById<TextView>(R.id.tvMetric1Sub).text = if (o != null) "Pesanan aktif" else "Belum ada"
+
+        findViewById<TextView>(R.id.tvMetric2Val).text = if (o != null) "${o.step}/8" else "-"
+        findViewById<TextView>(R.id.tvMetric2Sub).text = o?.statusLabel ?: "Belum ada pesanan"
+
+        findViewById<TextView>(R.id.tvMetric3Val).text = "2 Tahun"
+        findViewById<TextView>(R.id.tvMetric3Sub).text = if (hasDone) "Aktif" else "Setelah selesai"
+    }
+
     private fun bind() {
         findViewById<TextView>(R.id.tvName).text = Session.name(this)
         bindAvatar()
@@ -88,6 +110,8 @@ class MainActivity : BaseActivity() {
             findViewById<TextView>(R.id.tvActiveSub).text = "Tahap: ${o.statusLabel} · Estimasi ${o.estimate}"
             findViewById<ProgressBar>(R.id.pbActive).progress = o.progress
         }
+
+        bindOverview()
 
         // AUDIT BUG-13: titik indikator notifikasi belum dibaca, seperti Beranda Driver & Montir
         findViewById<View>(R.id.dotBell)?.visibility =
